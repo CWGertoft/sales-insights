@@ -1,7 +1,9 @@
 import os
+from collections.abc import Iterator
 
 import psycopg
-from sqlalchemy import URL
+from sqlalchemy import URL, create_engine
+from sqlalchemy.orm import Session
 
 
 def database_url() -> URL:
@@ -12,6 +14,14 @@ def database_url() -> URL:
         username=os.getenv("POSTGRES_USER", "solvigo"),
         password=os.getenv("POSTGRES_PASSWORD", "solvigo_dev_only"),
     )
+
+
+engine = create_engine(database_url(), pool_pre_ping=True)
+
+
+def get_db() -> Iterator[Session]:
+    with Session(engine) as session:
+        yield session
 
 
 def database_is_available() -> bool:

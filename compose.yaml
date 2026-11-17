@@ -21,6 +21,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-solvigo}
       POSTGRES_USER: ${POSTGRES_USER:-solvigo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-solvigo_dev_only}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     volumes:
       - ./backend:/app
       - ./data:/data:ro
