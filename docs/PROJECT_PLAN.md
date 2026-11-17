@@ -259,52 +259,54 @@ Avoid unnecessary architectural changes, additional dashboard features, or unrel
 
 Implement or extend the following backend tools:
 
-- [ ] `get_sales_data`
-   - [ ] Retrieve sales data using existing database access.
-   - [ ] Support date ranges, brands, products, and store filters.
-   - [ ] Respect the authenticated user's data access permissions.
-   - [ ] Reuse existing analytics queries where possible.
+- [x] `get_sales_data`
+   - [x] Retrieve sales data using existing database access.
+   - [x] Support date ranges, brands, products, and store filters.
+   - [x] Respect the authenticated user's data access permissions.
+   - [x] Reuse existing analytics queries where possible.
 
-- [ ] `calculate_metrics`
-   - [ ] Calculate revenue, units sold, percentage changes, and growth rates.
-   - [ ] Support comparisons between available periods.
-   - [ ] Use deterministic calculations instead of AI-generated numerical estimates.
-   - [ ] Handle missing data and zero-value comparisons correctly.
+- [x] `calculate_metrics`
+   - [x] Calculate revenue, units sold, percentage changes, and growth rates.
+   - [x] Support comparisons between available periods.
+   - [x] Use deterministic calculations instead of AI-generated numerical estimates.
+   - [x] Handle missing data and zero-value comparisons correctly.
 
-- [ ] `compare_performance`
-   - [ ] Compare products, stores, and time periods.
-   - [ ] Identify differences in recorded sales performance.
-   - [ ] Return structured comparison results.
+- [x] `compare_performance`
+   - [x] Compare products, stores, and time periods.
+   - [x] Identify differences in recorded sales performance.
+   - [x] Return structured comparison results.
 
-- [ ] `detect_anomalies`
-   - [ ] Identify unusual sales changes and performance deviations.
-   - [ ] Use transparent, deterministic detection rules.
-   - [ ] Avoid interpreting correlations as proven causes.
+- [x] `detect_anomalies`
+   - [x] Identify unusual sales changes and performance deviations.
+   - [x] Use transparent, deterministic detection rules.
+   - [x] Avoid interpreting correlations as proven causes.
 
-- [ ] `prepare_visualization`
-   - [ ] Transform verified analytical results into structured chart and table data.
-   - [ ] Support bar, line, and pie chart configurations.
-   - [ ] Return data suitable for frontend rendering.
+- [x] `prepare_visualization`
+   - [x] Transform verified analytical results into structured chart and table data.
+   - [x] Support bar, line, and pie chart configurations.
+   - [x] Return data suitable for frontend rendering.
 
 #### Technical Requirements
 
-- [ ] Integrate tools using Google GenAI SDK function calling.
-- [ ] Reuse existing backend services and database queries.
-- [ ] Define strict input and output schemas.
-- [ ] Validate all tool parameters.
-- [ ] Never allow Gemini to execute arbitrary SQL.
-- [ ] Ensure calculations are performed by backend logic.
-- [ ] Handle empty datasets, invalid filters, and tool failures.
-- [ ] Avoid duplicating existing analytics functionality.
-- [ ] Maintain compatibility with existing chat behavior.
+- [x] Integrate tools using Google GenAI SDK function calling.
+- [x] Reuse existing backend services and database queries.
+- [x] Define strict input and output schemas.
+- [x] Validate all tool parameters.
+- [x] Never allow Gemini to execute arbitrary SQL.
+- [x] Ensure calculations are performed by backend logic.
+- [x] Handle empty datasets, invalid filters, and tool failures.
+- [x] Avoid duplicating existing analytics functionality.
+- [x] Maintain compatibility with existing chat behavior.
 
 #### Acceptance Criteria
 
-- [ ] Gemini can select and invoke the appropriate analytical tools.
-- [ ] All numerical results originate from verified backend calculations.
-- [ ] Tools respect existing filters and authorization rules.
-- [ ] Existing chat and dashboard functionality remain operational.
-- [ ] Automated tests cover key calculations and error scenarios.
+- [x] Gemini can select and invoke the appropriate analytical tools.
+- [x] All numerical results originate from verified backend calculations.
+- [x] Tools respect existing filters and authorization rules.
+- [x] Existing chat and dashboard functionality remain operational.
+- [x] Automated tests cover key calculations and error scenarios.
+
+**Verification (2026-11-17):** The backend suite passed 53 tests, Ruff lint and format checks passed, and the existing frontend lint, build, and 3 tests passed. Mocked Gemini calls exercised all declared tools, parameter rejection, two-call dispatch, and authorization. Dataset-backed tests checked filter totals, period changes, rankings, anomaly rules, and visualization data. Live Gemini selected the retained summary tool and all five new tools against the running Compose stack. Independent PostgreSQL queries matched Q2 2026 U02 revenue (SEK 1,154,479), units (14,803), preceding revenue (SEK 1,374,406), and top-three product revenues. Transient provider 5xx errors during live checks succeeded on retry. Chat chart/table rendering remains for 5B.2.
 
 ---
 
@@ -620,4 +622,4 @@ For **each** milestone:
 
 **Final review priority:** Correctness and authorization first; reproducible startup second; UX polish third.
 
-**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its extended AI and final delivery items remain open. Milestone 5B has not started.
+**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its remaining delivery items remain open. Milestone 5B.1 backend tools are implemented and verified; 5B.2–5B.4 remain open.
