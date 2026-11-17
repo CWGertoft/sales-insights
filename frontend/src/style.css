@@ -127,3 +127,42 @@ button:disabled {
 .error {
   color: #b42318;
 }
+
+.question {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid #d0d5dd;
+}
+
+.answer {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #b2ddff;
+  border-radius: 0.5rem;
+  background: #f5faff;
+}
+
+.answer h4 {
+  margin: 0;
+}
+
+.answer dl {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0;
+}
+
+.answer dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.answer dt {
+  font-weight: 600;
+}
+
+.answer dd {
+  margin: 0;
+  text-align: right;
+}

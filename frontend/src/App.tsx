@@ -8,6 +8,7 @@ import {
   logout,
 } from './auth'
 import { fetchHealth } from './health'
+import { askQuestion, type QuestionResponse } from './ai'
 
 type ConnectionState = 'loading' | 'connected' | 'error'
 
@@ -24,6 +25,10 @@ function App() {
   const [error, setError] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [question, setQuestion] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [questionError, setQuestionError] = useState<string | null>(null)
+  const [answer, setAnswer] = useState<QuestionResponse | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -79,10 +84,28 @@ function App() {
       await logout(auth.csrf_token)
       setAuth(null)
       setBrands(null)
+      setQuestion('')
+      setAnswer(null)
+      setQuestionError(null)
     } catch (requestError) {
       setError(errorMessage(requestError))
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!auth || !question.trim()) return
+    setAsking(true)
+    setQuestionError(null)
+    setAnswer(null)
+    try {
+      setAnswer(await askQuestion(question.trim(), auth.csrf_token))
+    } catch (requestError) {
+      setQuestionError(errorMessage(requestError))
+    } finally {
+      setAsking(false)
     }
   }
 
@@ -109,7 +132,7 @@ function App() {
               <h2>Welcome, {auth.user.full_name}</h2>
               <p>{auth.user.company} · {auth.user.role}</p>
             </div>
-            <button type="button" onClick={handleLogout} disabled={busy}>Sign out</button>
+            <button type="button" onClick={handleLogout} disabled={busy || asking}>Sign out</button>
           </div>
           <h3>Your brands</h3>
           {brands === null ? (
@@ -121,6 +144,41 @@ function App() {
               {brands.map((brand) => <li key={brand.brand_id}>{brand.brand_name}</li>)}
             </ul>
           )}
+          <section className="question" aria-label="Ask about sales">
+            <h3>Ask about sales</h3>
+            <p>Ask for revenue or units sold for your brands and a date range.</p>
+            <form onSubmit={handleQuestion}>
+              <label htmlFor="question">Your question</label>
+              <input
+                id="question"
+                type="text"
+                value={question}
+                onChange={(event) => setQuestion(event.target.value)}
+                placeholder="How much did Fjällkraft sell in Q2 2026?"
+                maxLength={1000}
+                required
+              />
+              <button type="submit" disabled={asking || busy || !question.trim()}>
+                {asking ? 'Checking sales…' : 'Ask question'}
+              </button>
+            </form>
+            {asking && <p role="status">Checking your question…</p>}
+            {questionError && <p role="alert" className="error">{questionError}</p>}
+            {answer && (
+              <div className="answer" aria-live="polite">
+                <h4>Answer</h4>
+                <p>{answer.answer}</p>
+                {answer.summary && (
+                  <dl>
+                    <div><dt>Revenue</dt><dd>SEK {answer.summary.revenue_sek}</dd></div>
+                    <div><dt>Units sold</dt><dd>{answer.summary.units_sold}</dd></div>
+                    <div><dt>Period</dt><dd>{answer.summary.start_date} to {answer.summary.end_date}</dd></div>
+                    <div><dt>Brands</dt><dd>{answer.summary.brands.join(', ') || 'None assigned'}</dd></div>
+                  </dl>
+                )}
+              </div>
+            )}
+          </section>
         </section>
       ) : (
         <section className="panel" aria-label="Sign in">

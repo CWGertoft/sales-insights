@@ -12,7 +12,7 @@ This is a **time-boxed MVP**, not a production deployment. Prioritize one reliab
 - **Backend:** Python + FastAPI
 - **Database:** PostgreSQL
 - **Local environment:** Docker Compose; aim for `docker compose up --build`
-- **AI:** Evaluate Gemini via Google ADK first, using narrowly scoped, backend-owned analytics tools. If ADK adds unnecessary complexity, use direct Gemini function calling and document why.
+- **AI:** Integrate Gemini with the Google Gen AI SDK and narrowly scoped, backend-owned analytics tools. Consider Google ADK only if it clearly simplifies the initial single-tool integration.
 - **AI credentials:** Configurable server-side API key in `.env`; never commit a real key. Aim to stay within an available free tier and do not require paid API access.
 - **Data:** `orders.csv`, `products.csv`, `brands.csv`, `stores.csv`, `users.csv`, `user_brand_access.csv`; inspect `DATA.md` before defining columns and calculations.
 - **Users:** The five supplied users must be able to log in. The dataset has no passwords, so provision clearly labeled demo-only credentials with password hashes stored in the database.
@@ -38,8 +38,8 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 - [x] **Milestone 1:** Foundation and Docker
 - [x] **Milestone 2:** Database schema and CSV import
 - [x] **Milestone 3:** Authentication and brand authorization
-- [ ] **Milestone 4:** AI analytics and minimal query flow
-- [ ] **Milestone 5:** Dashboard, verification, and final documentation
+- [x] **Milestone 4:** Initial Gemini integration and AI validation
+- [ ] **Milestone 5:** Personalized dashboard, extended analytics, and final delivery
 
 ---
 
@@ -118,72 +118,136 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 
 ---
 
-## Milestone 4 — Grounded AI analytics and minimal query UI
+## Milestone 4 — Initial Gemini Integration and AI Validation
 
-**Goal:** Complete the core user journey: sign in, ask a natural-language question, and receive a verifiably correct answer based on authorized database data.
+**Goal:** Prove that an authenticated user can ask a natural-language sales question and receive a verifiably correct answer from authorized database data.
+
+**Prerequisite:** Milestone 3 (database import, authentication, and server-enforced brand authorization) must be implemented, tested, and approved before starting.
 
 ### Scope
+- [x] Configure Gemini using backend environment variables and `.env.example`; never expose the API key to the client or commit it.
+- [x] Integrate Gemini using the Google Gen AI SDK. Consider Google ADK only if it clearly simplifies the single-tool integration.
+- [x] Implement one narrowly scoped function-calling tool, `get_sales_summary`, with validated dates and an optional authorized brand filter.
+- [x] Compute revenue using `orders.line_total_sek` and units sold using `orders.quantity` through deterministic, parameterized database queries.
+- [x] Derive the user identity from the authenticated server session and enforce `user_brand_access` in the backend. Never accept user identity or permission lists from model output.
+- [x] Build a minimal React question interface with input, submit, loading/error states, and readable answer output.
+- [x] Include the metric, unit (SEK or units), date range, and applied authorized brand scope in responses.
+- [x] Return clear messages for unsupported questions, no data, missing API credentials, rate limits, and Gemini failures; never invent figures.
+- [x] Verify tool results against independently executed SQL and test unauthorized-brand requests, including prompt manipulation.
 
-- [ ] Add Gemini configuration via backend environment variables and `.env.example`, never hard-coded keys.
-- [ ] Evaluate **Google ADK** with one tightly scoped tool first; only keep it if the integration remains straightforward and reliable.
-- [ ] Implement `get_sales_summary` with validated parameters and deterministic, parameterized database queries.
-- [ ] Enforce the authenticated user's brand permissions in the tool's backend execution path; do not accept a user ID or permissions list from the model.
-- [ ] Add additional narrowly scoped tools, such as `get_top_products` and `get_sales_trend`, **only if time allows**.
-- [ ] Build the simplest useful React query UI: input, submit, loading/error states, and an answer area.
-- [ ] Return a clear unsupported/no-data response when the dataset cannot answer a question; never invent a number.
-- [ ] Compare representative AI responses with direct SQL calculations and test forbidden-brand prompts.
+### Initial AI validation
+1. Sign in as Anna Lindqvist (Fjällkraft access).
+2. Ask: "How much did my brand sell in Q2 2026?"
+3. Confirm that Gemini requests `get_sales_summary`, FastAPI runs the authorized query, and the answer matches SQL.
+4. Ask for a different, unauthorized brand and confirm no restricted figures are returned.
+5. Repeat a supported query with a multi-brand user and verify that only their authorized brands contribute.
 
 ### Acceptance criteria
+- [x] At least one natural-language sales question works end-to-end for an authenticated user.
+- [x] The resulting numbers exactly match authorized database calculations.
+- [x] Users with different brand permissions get appropriately scoped answers.
+- [x] Prompt manipulation or tampered API requests cannot disclose unauthorized data.
+- [x] Unsupported questions, empty results, missing keys, and free-tier errors fail gracefully.
+- [x] No real credentials appear in client code or committed files.
 
-- [ ] A logged-in user can ask at least one supported sales question in natural language.
-- [ ] The model chooses a permitted analytics tool; FastAPI executes it, and the answer agrees with the database result.
-- [ ] Unauthorized brand requests cannot reveal restricted figures, even through prompt manipulation.
-- [ ] Free-tier errors, missing API keys, and unsupported questions fail gracefully.
+**Explicitly out of scope:** Advanced dashboard widgets, additional AI tools, unrestricted SQL generation, autonomous workflows, and elaborate chat features.
 
-**Explicitly out of scope:** Open-ended SQL generation, unrestricted database access, general-purpose agent workflows, or elaborate chat features.
+**Review gate:** Completed. The repository owner tested the browser question flow and approved Milestone 4 on 2026-11-17. Milestone 5 has not started.
 
 ---
 
-## Milestone 5 — Dashboard, verification, and delivery
+## Milestone 5 — Personalized Dashboard, Extended Analytics, and Final Delivery
 
-**Goal:** Turn the validated core flow into a clear, polished MVP that reviewers can run and explore independently.
+**Goal:** Expand the validated AI workflow into a personalized sales analytics MVP, retaining authorization and numerical correctness while adding useful at-a-glance views and broader AI questions.
 
-### Scope
+**Prerequisite:** Milestone 4 must be implemented, verified, and approved.
 
-- [ ] Refine the authenticated dashboard with a clear question entry point and visible brand context.
-- [ ] Add only a few high-value, **authorized** sales summary cards or simple charts; keep the AI experience central.
-- [ ] Present AI answers with useful context, such as metric, period, brand, units, and underlying result where appropriate.
-- [ ] Test the complete flow with different users and brand permissions.
-- [ ] Test representative supported, unsupported, empty-result, and cross-brand questions.
-- [ ] Verify a clean Docker startup and dataset import from a fresh environment.
-- [ ] Complete `README.md`: prerequisites, one-command setup, demo logins, Gemini key configuration, architecture, AI tool design, security boundaries, limitations, and technical decision rationale.
-- [ ] Update this plan to reflect only work actually completed.
+### 1. Shared dashboard and filters
+- [ ] Show only metrics, products, and transaction-derived store figures for brands accessible to the signed-in user.
+- [ ] Add synchronized filters for month, quarter, year, and custom date range; brand; product; store; and region where applicable.
+- [ ] Default to the latest complete quarter represented in the supplied dataset (Q2 2026).
+- [ ] Preselect the only brand for single-brand users; let multi-brand users choose one brand or all their authorized brands.
+- [ ] Ensure every dashboard API endpoint checks authorization on the server, regardless of frontend filter options.
+- [ ] Avoid assuming transactions exist after June 2026. Compare equivalent time spans and label incomplete years clearly.
+
+### 2. Four summary cards
+- [ ] **Total revenue:** Sum of `line_total_sek` in SEK.
+- [ ] **Revenue change:** SEK amount and percentage versus the preceding equal-length period, when comparable.
+- [ ] **Units sold:** Sum of `quantity`.
+- [ ] **Active stores:** Count of distinct stores with recorded sales in the selected period.
+
+All cards must honor the authenticated user's scope and current filters. Do not invent a percentage when the comparison period is empty or has zero revenue.
+
+### 3. Charts and comparisons
+- [ ] **Sales over time:** Revenue time series, aggregated appropriately for the selected interval.
+- [ ] **Top five products:** Ranked by revenue, with units sold displayed.
+- [ ] **Store performance:** Sortable revenue and unit totals by store.
+- [ ] **Product-to-store comparison:** Select an authorized product and compare its sales across two or more stores in the same period.
+- [ ] Reuse deterministic backend calculations for both charts and Gemini tools to avoid inconsistent numbers.
+
+### 4. Extend Gemini with two scoped tools
+
+**`compare_performance`**
+- [ ] Compare products, stores, regions, authorized brands, and equivalent date periods.
+- [ ] Support highest/lowest rankings and absolute/percentage changes when mathematically defined.
+- [ ] Use the selected dashboard filters as defaults while allowing the user's question to override them explicitly.
+
+**`detect_sales_insights`**
+- [ ] Flag revenue changes exceeding an initial 20% threshold between equivalent periods (a configurable demo rule, not a statistical guarantee).
+- [ ] Identify products or stores contributing most to increases or declines.
+- [ ] Identify authorized products without recorded sales in a selected store/period as potential follow-up opportunities, not proven demand or stockouts.
+- [ ] Distinguish measured observations from interpretations; do not invent causal explanations.
+
+### 5. AI and dashboard experience
+- [ ] Make the AI question interface accessible from the dashboard.
+- [ ] Pass selected filters as validated context, but always recheck permissions in the backend.
+- [ ] Allow natural-language questions beyond predefined cards within supported analytics tools.
+- [ ] Present the metric, date range, authorized brand scope, units, and relevant explanation with each answer.
+- [ ] Handle loading, errors, no-data cases, and unsupported questions cleanly.
+
+### 6. Verification and delivery
+- [ ] Verify all five demo accounts, including single-brand and multi-brand cases.
+- [ ] Test month/quarter/year filtering, product and store comparisons, and cross-brand access denial.
+- [ ] Cross-check dashboard cards, charts, and AI answers against independent SQL queries.
+- [ ] Verify clean Docker startup, database initialization, and CSV import.
+- [ ] Finish `README.md`: setup, demo accounts, Gemini configuration, architecture, tool boundaries, security, tests, limits, and technical decisions.
+- [ ] Document only features actually implemented; ensure no keys or credentials are committed.
 
 ### Acceptance criteria
+- [ ] Every demo user can access a useful dashboard with authorized data only.
+- [ ] Filters consistently update the cards and visualizations.
+- [ ] Users can compare an authorized product across stores.
+- [ ] Supported AI answers and dashboard figures match database results.
+- [ ] Unauthorized requests reveal no restricted results.
+- [ ] An independent reviewer can run and test the application from the README.
 
-- [ ] A reviewer can follow README instructions to start the application locally.
-- [ ] The reviewer can log in as different supplied users and ask original questions, not just scripted examples.
-- [ ] The displayed answers match actual authorized data, including when charted.
-- [ ] Known limitations and production-vs-demo tradeoffs are documented honestly.
-- [ ] The final commit contains no real credentials or API keys.
+### Priority if time is limited
+1. Four cards and date/brand filters.
+2. Sales trend chart.
+3. Product and store comparisons.
+4. `compare_performance`.
+5. `detect_sales_insights` and additional polish.
+
+Preserve the working and verified Milestone 4 AI flow throughout.
 
 ---
 
-## Milestone review procedure
+## Milestone Review Procedure
 
 For **each** milestone:
-
 1. Ask Codex to implement **only that milestone** and follow `AGENTS.md`.
-2. Review changed files for clarity, scope, and security.
-3. Run the acceptance checks; record what passed and any blockers.
+2. Review changed files for scope, clarity, correctness, and security.
+3. Run acceptance checks; record passes and blockers.
 4. Fix defects before marking the milestone complete.
 5. The repository owner decides when and how to commit changes. **Codex must not commit or push.**
-6. Continue to the next milestone only after reviewing the previous one.
+6. Proceed only after the previous milestone is reviewed and approved.
 
-## Minimum viable delivery if time runs short
+## Minimum Viable Delivery if Time Runs Short
 
-**Must work:** local Docker startup, imported dataset, five logins, server-enforced brand permissions, and **one** natural-language sales question answered with database-grounded figures.
+**Must work:** Clean local Docker startup, imported dataset, five demo logins, server-enforced brand permissions, and at least one accurate natural-language sales question backed by authorized database results.
 
-**Can be reduced or omitted:** extra AI tools, multi-turn chat, advanced charts, extra dashboard cards, additional design polish, and nonessential abstractions.
+**Can be reduced or omitted:** Extra AI tools, complex comparisons, anomaly detection, multi-turn chat, advanced visualizations, and nonessential UI polish.
 
-**Final review priority:** correctness and authorization first; reproducible startup second; UX polish third.
+**Final review priority:** Correctness and authorization first; reproducible startup second; UX polish third.
+
+**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. Milestone 5 has not started.
