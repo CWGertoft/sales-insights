@@ -36,7 +36,7 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 > Update these checkboxes **only after implementation and verification**. All milestones start incomplete.
 
 - [x] **Milestone 1:** Foundation and Docker
-- [ ] **Milestone 2:** Database schema and CSV import
+- [x] **Milestone 2:** Database schema and CSV import
 - [ ] **Milestone 3:** Authentication and brand authorization
 - [ ] **Milestone 4:** AI analytics and minimal query flow
 - [ ] **Milestone 5:** Dashboard, verification, and final documentation
@@ -74,20 +74,20 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 
 ### Scope
 
-- [ ] Manually add the six original CSV files and `DATA.md` to the `data/` directory before starting implementation. Keep the original files unchanged.
-- [ ] Read `DATA.md` and inspect the six CSV schemas before creating models.
-- [ ] Implement tables, keys, and relationships for orders, products, brands, stores, users, and user-brand access.
-- [ ] Implement an **idempotent** import/seed command that can safely be rerun without duplicate records.
-- [ ] Validate references, dates, units, and any relevant sales-value fields against the source documentation.
-- [ ] Add a small number of deterministic SQL checks for totals and relationships.
-- [ ] Document how to load or reset local demo data without exposing secrets.
+- [x] Manually add the six original CSV files and `DATA.md` to the `data/` directory before starting implementation. Keep the original files unchanged.
+- [x] Read `DATA.md` and inspect the six CSV schemas before creating models.
+- [x] Implement tables, keys, and relationships for orders, products, brands, stores, users, and user-brand access.
+- [x] Implement an **idempotent** import/seed command that can safely be rerun without duplicate records.
+- [x] Validate references, dates, units, and any relevant sales-value fields against the source documentation.
+- [x] Add a small number of deterministic SQL checks for totals and relationships.
+- [x] Document how to load or reset local demo data without exposing secrets.
 
 ### Acceptance criteria
 
-- [ ] All six source files load successfully.
-- [ ] Re-running the import does not duplicate rows.
-- [ ] Row counts, relationships, and at least one sales aggregation match the source dataset.
-- [ ] The application still starts through Docker Compose.
+- [x] All six source files load successfully.
+- [x] Re-running the import does not duplicate rows.
+- [x] Row counts, relationships, and at least one sales aggregation match the source dataset.
+- [x] The application still starts through Docker Compose.
 
 **Explicitly out of scope:** Login UI, AI orchestration, and dashboard design.
 

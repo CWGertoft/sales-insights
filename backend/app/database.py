@@ -1,6 +1,17 @@
 import os
 
 import psycopg
+from sqlalchemy import URL
+
+
+def database_url() -> URL:
+    return URL.create(
+        "postgresql+psycopg",
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        database=os.getenv("POSTGRES_DB", "solvigo"),
+        username=os.getenv("POSTGRES_USER", "solvigo"),
+        password=os.getenv("POSTGRES_PASSWORD", "solvigo_dev_only"),
+    )
 
 
 def database_is_available() -> bool:
