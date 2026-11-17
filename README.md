@@ -1,6 +1,6 @@
 # Solvigo Sales Insights
 
-Milestone 1 provides a local React, FastAPI, and PostgreSQL foundation with a real database health check. Sales data, login, and AI features are planned for later milestones.
+Milestone 2 adds a PostgreSQL schema and a repeatable import of the six supplied CSV files. The React and FastAPI health-check foundation remains available. Login and AI features are planned for later milestones.
 
 ## Start
 
@@ -13,6 +13,47 @@ docker compose up --build
 Open [http://localhost:5173](http://localhost:5173) to see the **Sales Insights** page. It requests `/api/health` through Vite's development proxy and shows whether the API and database are connected. The API is also available at [http://localhost:8000/api/health](http://localhost:8000/api/health). A healthy response is `{"status":"ok","database":"connected"}`; database failure returns HTTP 503 with `{"status":"error","database":"unavailable"}`.
 
 PostgreSQL data persists in the Compose `postgres_data` named volume. The backend waits for PostgreSQL's healthcheck before starting. Stop with `docker compose down`; this retains the volume.
+
+## Load the sales dataset
+
+The original files are in `data/dataset/`. From the repository root, after starting Compose:
+
+```sh
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m app.import_data
+```
+
+The migration creates the tables; the import validates all six files and inserts their records in one transaction. It is safe to rerun the import. An existing record whose values differ from the source causes a clear error and leaves the database unchanged. The backend mounts `data/` read-only.
+
+To verify counts, relationships, and a sales total directly in PostgreSQL:
+
+```sh
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+SELECT 'brands' AS source, count(*) FROM brands
+UNION ALL SELECT 'products', count(*) FROM products
+UNION ALL SELECT 'stores', count(*) FROM stores
+UNION ALL SELECT 'users', count(*) FROM users
+UNION ALL SELECT 'user_brand_access', count(*) FROM user_brand_access
+UNION ALL SELECT 'orders', count(*) FROM orders;
+SELECT count(*) AS linked_order_lines FROM orders o
+JOIN products p USING (product_id) JOIN brands b USING (brand_id)
+JOIN stores s USING (store_id);
+SELECT count(*) AS linked_user_brands FROM user_brand_access a
+JOIN users u USING (user_id) JOIN brands b USING (brand_id);
+SELECT sum(quantity) AS units, sum(line_total_sek) AS sales_sek FROM orders;
+SQL
+```
+
+Expected counts are 7 brands, 98 products, 28 stores, 5 users, 10 user-brand access rows, and 5,202 order lines. Both relationship checks should equal their respective table counts. Expected sales are 172,245 units and SEK 17,893,764. Re-run the import command and these checks to confirm the counts stay the same. The API health endpoint should still return HTTP 200.
+
+To recreate the local database from scratch, run the following from the repository root. **This deletes the Compose database volume and all its data**:
+
+```sh
+docker compose down -v
+docker compose up -d --build
+docker compose exec backend alembic upgrade head
+docker compose exec backend python -m app.import_data
+```
 
 ## Environment
 
