@@ -16,7 +16,7 @@ This is a **time-boxed MVP**, not a production deployment. Prioritize one reliab
 - **AI credentials:** Configurable server-side API key in `.env`; never commit a real key. Aim to stay within an available free tier and do not require paid API access.
 - **Data:** `orders.csv`, `products.csv`, `brands.csv`, `stores.csv`, `users.csv`, `user_brand_access.csv`; inspect `DATA.md` before defining columns and calculations.
 - **Users:** The five supplied users must be able to log in. The dataset has no passwords, so provision clearly labeled demo-only credentials with password hashes stored in the database.
-- **Development approach:** Five independently verifiable milestones. The repository owner handles all Git commits and pushes manually.
+- **Development approach:** Milestones 1–4, 5A, and 5B are independently verifiable. The repository owner handles all Git commits and pushes manually.
 
 The developer case specifies a **private GitHub repository**, a **48-hour submission window**, and a short README explaining startup, architecture, and technical decisions. Do not continue implementation after the case window ends. The project plan intentionally does not estimate hours for individual milestones. If desired, actual time spent can be recorded separately after work is completed.
 
@@ -39,7 +39,8 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 - [x] **Milestone 2:** Database schema and CSV import
 - [x] **Milestone 3:** Authentication and brand authorization
 - [x] **Milestone 4:** Initial Gemini integration and AI validation
-- [ ] **Milestone 5:** Personalized dashboard, extended analytics, and final delivery
+- [ ] **Milestone 5A:** Personalized dashboard, extended analytics, and final delivery
+- [ ] **Milestone 5B:** AI business intelligence agent
 
 ---
 
@@ -156,33 +157,37 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 
 ---
 
-## Milestone 5 — Personalized Dashboard, Extended Analytics, and Final Delivery
+## Milestone 5A — Personalized Dashboard, Extended Analytics, and Final Delivery
 
 **Goal:** Expand the validated AI workflow into a personalized sales analytics MVP, retaining authorization and numerical correctness while adding useful at-a-glance views and broader AI questions.
+
+**5A status (2026-11-17):** Dashboard analytics and the AI-first frontend redesign are implemented. The backend tests against the supplied dataset and frontend checks pass. The owner has not reviewed this milestone yet. Extended Gemini analytics, clean Docker startup verification, and final delivery remain open.
+
+Milestone 5B expands the unchecked AI work below into a four-phase business intelligence plan. The original 5A tasks remain here for progress tracking.
 
 **Prerequisite:** Milestone 4 must be implemented, verified, and approved.
 
 ### 1. Shared dashboard and filters
-- [ ] Show only metrics, products, and transaction-derived store figures for brands accessible to the signed-in user.
-- [ ] Add synchronized filters for month, quarter, year, and custom date range; brand; product; store; and region where applicable.
-- [ ] Default to the latest complete quarter represented in the supplied dataset (Q2 2026).
-- [ ] Preselect the only brand for single-brand users; let multi-brand users choose one brand or all their authorized brands.
-- [ ] Ensure every dashboard API endpoint checks authorization on the server, regardless of frontend filter options.
-- [ ] Avoid assuming transactions exist after June 2026. Compare equivalent time spans and label incomplete years clearly.
+- [x] Show only metrics, products, and transaction-derived store figures for brands accessible to the signed-in user.
+- [x] Add synchronized filters for month, quarter, year, and custom date range; brand; product; store; and region where applicable.
+- [x] Default to the latest complete quarter represented in the supplied dataset (Q2 2026).
+- [x] Preselect the only brand for single-brand users; let multi-brand users choose one brand or all their authorized brands.
+- [x] Ensure every dashboard API endpoint checks authorization on the server, regardless of frontend filter options.
+- [x] Avoid assuming transactions exist after June 2026. Compare equivalent time spans and label incomplete years clearly.
 
 ### 2. Four summary cards
-- [ ] **Total revenue:** Sum of `line_total_sek` in SEK.
-- [ ] **Revenue change:** SEK amount and percentage versus the preceding equal-length period, when comparable.
-- [ ] **Units sold:** Sum of `quantity`.
-- [ ] **Active stores:** Count of distinct stores with recorded sales in the selected period.
+- [x] **Total revenue:** Sum of `line_total_sek` in SEK.
+- [x] **Revenue change:** SEK amount and percentage versus the preceding equal-length period, when comparable.
+- [x] **Units sold:** Sum of `quantity`.
+- [x] **Active stores:** Count of distinct stores with recorded sales in the selected period.
 
 All cards must honor the authenticated user's scope and current filters. Do not invent a percentage when the comparison period is empty or has zero revenue.
 
 ### 3. Charts and comparisons
-- [ ] **Sales over time:** Revenue time series, aggregated appropriately for the selected interval.
-- [ ] **Top five products:** Ranked by revenue, with units sold displayed.
-- [ ] **Store performance:** Sortable revenue and unit totals by store.
-- [ ] **Product-to-store comparison:** Select an authorized product and compare its sales across two or more stores in the same period.
+- [x] **Sales over time:** Revenue time series, aggregated appropriately for the selected interval.
+- [x] **Top five products:** Ranked by revenue, with units sold displayed.
+- [x] **Store performance:** Sortable revenue and unit totals by store.
+- [x] **Product-to-store comparison:** Select an authorized product and compare its sales across two or more stores in the same period.
 - [ ] Reuse deterministic backend calculations for both charts and Gemini tools to avoid inconsistent numbers.
 
 ### 4. Extend Gemini with two scoped tools
@@ -199,26 +204,26 @@ All cards must honor the authenticated user's scope and current filters. Do not 
 - [ ] Distinguish measured observations from interpretations; do not invent causal explanations.
 
 ### 5. AI and dashboard experience
-- [ ] Make the AI question interface accessible from the dashboard.
+- [x] Make the AI question interface accessible from the dashboard.
 - [ ] Pass selected filters as validated context, but always recheck permissions in the backend.
 - [ ] Allow natural-language questions beyond predefined cards within supported analytics tools.
-- [ ] Present the metric, date range, authorized brand scope, units, and relevant explanation with each answer.
-- [ ] Handle loading, errors, no-data cases, and unsupported questions cleanly.
+- [x] Present the metric, date range, authorized brand scope, units, and relevant explanation with each answer.
+- [x] Handle loading, errors, no-data cases, and unsupported questions cleanly.
 
 ### 6. Verification and delivery
-- [ ] Verify all five demo accounts, including single-brand and multi-brand cases.
-- [ ] Test month/quarter/year filtering, product and store comparisons, and cross-brand access denial.
-- [ ] Cross-check dashboard cards, charts, and AI answers against independent SQL queries.
+- [x] Verify all five demo accounts, including single-brand and multi-brand cases.
+- [x] Test month/quarter/year filtering, product and store comparisons, and cross-brand access denial.
+- [x] Cross-check dashboard cards, charts, and AI answers against independent SQL queries.
 - [ ] Verify clean Docker startup, database initialization, and CSV import.
 - [ ] Finish `README.md`: setup, demo accounts, Gemini configuration, architecture, tool boundaries, security, tests, limits, and technical decisions.
-- [ ] Document only features actually implemented; ensure no keys or credentials are committed.
+- [x] Document only features actually implemented; ensure no keys or credentials are committed.
 
 ### Acceptance criteria
-- [ ] Every demo user can access a useful dashboard with authorized data only.
-- [ ] Filters consistently update the cards and visualizations.
-- [ ] Users can compare an authorized product across stores.
-- [ ] Supported AI answers and dashboard figures match database results.
-- [ ] Unauthorized requests reveal no restricted results.
+- [x] Every demo user can access a useful dashboard with authorized data only.
+- [x] Filters consistently update the cards and visualizations.
+- [x] Users can compare an authorized product across stores.
+- [x] Supported AI answers and dashboard figures match database results.
+- [x] Unauthorized requests reveal no restricted results.
 - [ ] An independent reviewer can run and test the application from the README.
 
 ### Priority if time is limited
@@ -229,6 +234,371 @@ All cards must honor the authenticated user's scope and current filters. Do not 
 5. `detect_sales_insights` and additional polish.
 
 Preserve the working and verified Milestone 4 AI flow throughout.
+
+---
+
+## Milestone 5B — AI Business Intelligence Agent
+
+### Objective
+
+Transform the existing Gemini-powered chat into a business intelligence assistant that delivers accurate, data-driven insights, interactive visualizations, performance comparisons, and actionable business recommendations.
+
+The primary goal is to help business users move from raw sales data to meaningful insights and better-informed decisions.
+
+Build upon the existing Milestone 5A dashboard, backend architecture, authentication, data access, and chat functionality.
+
+Avoid unnecessary architectural changes, additional dashboard features, or unrelated UI redesigns.
+
+---
+
+### Milestone 5B.1 — AI Tools & Data Access
+
+**Goal:** Extend the existing Gemini integration with structured tools for retrieving and analyzing business data.
+
+#### Implementation
+
+Implement or extend the following backend tools:
+
+- [ ] `get_sales_data`
+   - [ ] Retrieve sales data using existing database access.
+   - [ ] Support date ranges, brands, products, and store filters.
+   - [ ] Respect the authenticated user's data access permissions.
+   - [ ] Reuse existing analytics queries where possible.
+
+- [ ] `calculate_metrics`
+   - [ ] Calculate revenue, units sold, percentage changes, and growth rates.
+   - [ ] Support comparisons between available periods.
+   - [ ] Use deterministic calculations instead of AI-generated numerical estimates.
+   - [ ] Handle missing data and zero-value comparisons correctly.
+
+- [ ] `compare_performance`
+   - [ ] Compare products, stores, and time periods.
+   - [ ] Identify differences in recorded sales performance.
+   - [ ] Return structured comparison results.
+
+- [ ] `detect_anomalies`
+   - [ ] Identify unusual sales changes and performance deviations.
+   - [ ] Use transparent, deterministic detection rules.
+   - [ ] Avoid interpreting correlations as proven causes.
+
+- [ ] `prepare_visualization`
+   - [ ] Transform verified analytical results into structured chart and table data.
+   - [ ] Support bar, line, and pie chart configurations.
+   - [ ] Return data suitable for frontend rendering.
+
+#### Technical Requirements
+
+- [ ] Integrate tools using Google GenAI SDK function calling.
+- [ ] Reuse existing backend services and database queries.
+- [ ] Define strict input and output schemas.
+- [ ] Validate all tool parameters.
+- [ ] Never allow Gemini to execute arbitrary SQL.
+- [ ] Ensure calculations are performed by backend logic.
+- [ ] Handle empty datasets, invalid filters, and tool failures.
+- [ ] Avoid duplicating existing analytics functionality.
+- [ ] Maintain compatibility with existing chat behavior.
+
+#### Acceptance Criteria
+
+- [ ] Gemini can select and invoke the appropriate analytical tools.
+- [ ] All numerical results originate from verified backend calculations.
+- [ ] Tools respect existing filters and authorization rules.
+- [ ] Existing chat and dashboard functionality remain operational.
+- [ ] Automated tests cover key calculations and error scenarios.
+
+---
+
+### Milestone 5B.2 — Rich Chat Responses & Dynamic Visualizations
+
+**Goal:** Enable Gemini to display structured analytical results directly inside the existing chat interface.
+
+#### Implementation
+
+Add support for the following response types:
+
+- [ ] Data Tables
+   - [ ] Render structured analytical tables.
+   - [ ] Support product and store comparisons.
+   - [ ] Display relevant units, labels, and totals.
+
+- [ ] Bar Charts
+   - [ ] Compare revenue, units sold, or other supported metrics.
+   - [ ] Support product and store comparisons.
+
+- [ ] Line Charts
+   - [ ] Visualize sales trends over time.
+   - [ ] Support period comparisons when sufficient data exists.
+
+- [ ] Pie Charts
+   - [ ] Visualize sales distribution and product mix.
+   - [ ] Display percentages and category labels.
+   - [ ] Handle excessive categories appropriately.
+
+- [ ] Mixed Responses
+   - [ ] Allow a single assistant response to contain:
+     - [ ] Explanatory text
+     - [ ] Structured tables
+     - [ ] Charts
+     - [ ] Business insights
+
+#### Technical Requirements
+
+- [ ] Reuse the existing frontend charting library if suitable.
+- [ ] Render charts using structured, validated JSON data.
+- [ ] Do not generate chart JavaScript directly from LLM output.
+- [ ] Preserve existing chat styling and responsive design.
+- [ ] Ensure visualizations work on desktop and mobile.
+- [ ] Support loading, empty, and error states.
+- [ ] Keep generated visualizations associated with their chat messages.
+- [ ] Preserve visualizations when chat history is restored, if persistence is supported.
+- [ ] Avoid unnecessary frontend dependencies.
+
+#### Acceptance Criteria
+
+Users can request:
+
+- [ ] "Show revenue by store as a bar chart."
+- [ ] "Visualize sales performance over time."
+- [ ] "Create a table of our top 10 products."
+- [ ] "Show product mix as a pie chart."
+
+- [ ] Gemini returns correctly rendered visualizations using actual database results.
+
+- [ ] Existing text-based conversations continue working normally.
+
+---
+
+### Milestone 5B.3 — AI Business Insights Engine
+
+**Goal:** Transform analytical results into meaningful business insights and actionable recommendations.
+
+This is the primary business-value feature of Milestone 5B.
+
+#### Implementation
+
+- [ ] Enable Gemini to generate structured business insights based on verified analytical results.
+
+Each insight should contain:
+
+- [ ] **Observation**
+   - [ ] What does the data show?
+   - [ ] Highlight significant changes, patterns, or differences.
+   - [ ] Reference relevant metrics and comparison periods.
+
+- [ ] **Business Impact**
+   - [ ] Explain why the observation matters.
+   - [ ] Identify potential risks, opportunities, or performance gaps.
+   - [ ] Quantify the impact when supported by available data.
+
+- [ ] **Possible Explanation**
+   - [ ] Suggest plausible contributing factors.
+   - [ ] Clearly distinguish hypotheses from verified findings.
+   - [ ] Never invent unsupported explanations.
+
+- [ ] **Recommended Action**
+   - [ ] Suggest practical next steps.
+   - [ ] Focus on actions relevant to business decision-making.
+   - [ ] Explain what additional analysis may be necessary.
+
+#### Core Analytical Capabilities
+
+**Performance Analysis**
+- [ ] Identify positive and negative sales trends.
+- [ ] Highlight major revenue contributors.
+- [ ] Compare performance across available periods.
+
+**Product Analysis**
+- [ ] Identify top-performing and underperforming products.
+- [ ] Analyze changes in product mix.
+- [ ] Identify products contributing to overall sales changes.
+
+**Store Analysis**
+- [ ] Compare recorded store performance.
+- [ ] Identify significant performance differences.
+- [ ] Highlight areas requiring further investigation.
+
+**Business Opportunities**
+- [ ] Identify potential growth opportunities.
+- [ ] Detect areas with declining performance.
+- [ ] Suggest where management should focus attention.
+
+**Root Cause Investigation**
+- [ ] Investigate which measurable factors contribute to an observed change.
+- [ ] Break down revenue changes by product, store, or period.
+- [ ] Clearly state when the available data cannot establish the underlying cause.
+
+#### Structured Insight Responses
+
+Support insight cards containing:
+
+- [ ] Insight title
+- [ ] Insight type
+- [ ] Supporting metrics
+- [ ] Observation
+- [ ] Business impact
+- [ ] Possible explanation
+- [ ] Recommended action
+
+Insight types may include:
+- Growth Opportunity
+- Performance Risk
+- Sales Trend
+- Store Performance Gap
+- Product Opportunity
+
+#### Reliability Requirements
+
+- [ ] All metrics must be verified against tool results.
+- [ ] Never fabricate revenue, growth rates, or business facts.
+- [ ] Distinguish observations from assumptions and recommendations.
+- [ ] Do not infer customer demand from recorded sales alone.
+- [ ] Do not assume inventory availability without inventory data.
+- [ ] Do not claim profitability without cost or margin data.
+- [ ] Clearly communicate insufficient or unavailable data.
+- [ ] Keep recommendations relevant to the available dataset.
+
+#### Acceptance Criteria
+
+Users can ask:
+
+- [ ] "Analyze our sales performance and identify the biggest business opportunities."
+- [ ] "Which products are negatively affecting our sales growth?"
+- [ ] "What should our management team focus on?"
+- [ ] "Why did revenue decrease in this period?"
+
+- [ ] Gemini produces structured, evidence-based insights with supporting data and meaningful next steps.
+
+---
+
+### Milestone 5B.4 — Dashboard Integration, Follow-ups & Validation
+
+**Goal:** Integrate AI insights with the existing dashboard experience and ensure reliable end-to-end behavior.
+
+#### Implementation
+
+**1. Dashboard Context Awareness**
+
+- [ ] Connect the existing dashboard filter context to the AI chat.
+- [ ] Support selected brand, store, product, and date range when applicable.
+- [ ] Ensure Gemini understands the user's current analytical context.
+- [ ] Allow explicit user requests to override dashboard filters.
+- [ ] Clearly indicate which filters are applied to an analysis.
+- [ ] Avoid changing dashboard state unexpectedly.
+
+**2. Suggested Follow-up Questions**
+
+- [ ] Generate contextual follow-up suggestions after analytical responses.
+
+Examples:
+
+- "Which products contributed most to this change?"
+- "Compare these stores over the previous period."
+- "Show this analysis as a chart."
+- "What should we investigate next?"
+
+- [ ] Follow-up actions reuse the relevant conversation context.
+
+**3. Copy & Export**
+
+- [ ] Allow users to copy analytical summaries.
+- [ ] Support copying structured table data.
+- [ ] Add CSV export for supported tables if feasible.
+- [ ] Reuse existing UI components where possible.
+
+**4. Validation & Testing**
+
+Test complete workflows involving:
+
+- [ ] Gemini tool selection
+- [ ] Backend data retrieval
+- [ ] Metric calculations
+- [ ] Chart generation
+- [ ] Business insight generation
+- [ ] Dashboard filter context
+- [ ] Follow-up questions
+- [ ] Authorization and data isolation
+- [ ] Error handling
+
+- [ ] Test representative business questions against known dataset results.
+
+- [ ] Verify that all numerical statements and visualizations match the underlying data.
+
+**5. Performance & Stability**
+
+- [ ] Avoid unnecessary database queries.
+- [ ] Reuse existing analytics services.
+- [ ] Minimize redundant Gemini tool calls.
+- [ ] Handle API errors and rate limits gracefully.
+- [ ] Preserve existing functionality from Milestones 1–5A.
+- [ ] Keep implementation maintainable and appropriately scoped.
+
+#### Acceptance Criteria
+
+A user can:
+
+- [ ] Select a brand and time period in the dashboard.
+- [ ] Open the AI chat.
+- [ ] Ask Gemini to analyze business performance.
+- [ ] Receive verified metrics, charts, and structured insights.
+- [ ] Review actionable recommendations.
+- [ ] Continue the analysis through suggested follow-up questions.
+- [ ] Copy the resulting analysis.
+
+- [ ] All functionality respects the existing authentication, authorization, and data access rules.
+
+---
+
+### Out of Scope — Milestone 5B
+
+The following features are intentionally excluded:
+
+- Speech-to-text and audio transcription
+- New dashboard KPI cards
+- Major dashboard redesign
+- Advanced predictive forecasting
+- Multi-agent orchestration
+- Unnecessary database migrations
+- New external data integrations
+- Unrelated refactoring
+
+These features may be considered in future milestones.
+
+---
+
+### Milestone 5B — Definition of Done
+
+Milestone 5B is complete when:
+
+- [ ] Gemini can invoke structured business analytics tools.
+- [ ] All numerical results use verified backend calculations.
+- [ ] Chat supports dynamically generated tables.
+- [ ] Chat supports bar, line, and pie charts.
+- [ ] Gemini can identify meaningful business trends and anomalies.
+- [ ] Gemini generates actionable, evidence-based business insights.
+- [ ] Insights distinguish verified findings from hypotheses.
+- [ ] Chat integrates relevant dashboard filter context.
+- [ ] Users can explore insights through contextual follow-up questions.
+- [ ] Users can copy analytical results.
+- [ ] Authorization and data isolation are preserved.
+- [ ] Relevant automated tests pass.
+- [ ] Existing dashboard and chat functionality remain stable.
+
+### Final Demonstration Scenario
+
+The user asks:
+
+"Analyze our sales performance, identify the three biggest business opportunities, and show supporting charts."
+
+Expected result:
+
+1. Gemini identifies and invokes the required analytical tools.
+2. The backend retrieves and calculates relevant business metrics.
+3. Gemini identifies data-supported trends, risks, and opportunities.
+4. The chat displays relevant charts and structured insights.
+5. Each insight includes supporting evidence and recommended next steps.
+6. Gemini suggests relevant follow-up questions.
+
+**Success criterion:** The application demonstrates a complete workflow from business data to decision-support insights, not merely a conversational AI interface.
 
 ---
 
@@ -250,4 +620,4 @@ For **each** milestone:
 
 **Final review priority:** Correctness and authorization first; reproducible startup second; UX polish third.
 
-**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. Milestone 5 has not started.
+**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its extended AI and final delivery items remain open. Milestone 5B has not started.
