@@ -1,15 +1,15 @@
-"""Authenticated natural-language sales endpoint."""
+"""Authenticated natural-language sales endpoint with backend-owned calculations."""
 
 import re
 import secrets
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.gemini import interpret_question
+from app.ai.gemini import ToolCall, interpret_question
 from app.core.security import (
     AuthContext,
     allowed_brands,
@@ -17,8 +17,25 @@ from app.core.security import (
     require_local_origin,
 )
 from app.db.database import get_db
-from app.db.models import Brand
-from app.schemas.ai import QuestionRequest, QuestionResponse, SalesSummaryArguments
+from app.db.models import Brand, Product, Store
+from app.schemas.ai import (
+    AnalysisResult,
+    AnomaliesResult,
+    ComparisonResult,
+    MetricsResult,
+    QuestionRequest,
+    QuestionResponse,
+    SalesDataResult,
+    SalesSummaryArguments,
+)
+from app.services.analytics import (
+    calculate_metrics,
+    compare_performance,
+    detect_anomalies,
+    get_sales_data,
+    prepare_visualization,
+)
+from app.services.dashboard import get_options
 from app.services.sales import get_sales_summary
 
 router = APIRouter()
@@ -32,6 +49,57 @@ def mentioned_brands(question: str, db: Session) -> set[str]:
             if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", question, re.IGNORECASE):
                 mentions.add(brand.brand_id)
     return mentions
+
+
+def _mentioned_catalog(question: str, entries: list[tuple[str, str]]) -> set[str]:
+    return {
+        identifier
+        for identifier, name in entries
+        if any(
+            re.search(rf"(?<!\w){re.escape(label)}(?!\w)", question, re.IGNORECASE)
+            for label in (identifier, name)
+        )
+    }
+
+
+def _check_entity_scope(
+    call: ToolCall, dimension: str, mentioned: set[str]
+) -> ToolCall:
+    if not mentioned:
+        return call
+    if call.name == "get_sales_summary":
+        raise HTTPException(
+            status_code=502, detail="Gemini chose a tool without entity filters."
+        )
+    arguments = call.arguments
+    field = f"{dimension}_id"
+    if len(mentioned) > 1:
+        if call.name != "compare_performance" or arguments.dimension != dimension:
+            raise HTTPException(
+                status_code=502, detail="Gemini returned mismatched entities."
+            )
+        if arguments.entity_ids is not None and set(arguments.entity_ids) != mentioned:
+            raise HTTPException(
+                status_code=502, detail="Gemini returned mismatched entities."
+            )
+        arguments = arguments.model_copy(update={"entity_ids": sorted(mentioned)})
+    else:
+        identifier = next(iter(mentioned))
+        selected = getattr(arguments, field)
+        if selected not in (None, identifier):
+            raise HTTPException(
+                status_code=502, detail="Gemini returned mismatched entities."
+            )
+        if call.name == "compare_performance" and arguments.dimension == dimension:
+            if arguments.entity_ids and identifier not in arguments.entity_ids:
+                raise HTTPException(
+                    status_code=502, detail="Gemini returned mismatched entities."
+                )
+            if not arguments.entity_ids:
+                arguments = arguments.model_copy(update={"entity_ids": [identifier]})
+        else:
+            arguments = arguments.model_copy(update={field: identifier})
+    return ToolCall(call.name, arguments)
 
 
 def validate_explicit_quarter(question: str, arguments: SalesSummaryArguments) -> None:
@@ -50,6 +118,237 @@ def validate_explicit_quarter(question: str, arguments: SalesSummaryArguments) -
         )
 
 
+def _latest_complete_quarter(max_date: date | None) -> tuple[date, date] | None:
+    if max_date is None:
+        return None
+    first_month = ((max_date.month - 1) // 3) * 3 + 1
+    quarter_start = date(max_date.year, first_month, 1)
+    last_month = first_month + 2
+    quarter_end = date(
+        max_date.year, last_month, monthrange(max_date.year, last_month)[1]
+    )
+    if max_date < quarter_end:
+        quarter_end = quarter_start - timedelta(days=1)
+        first_month = ((quarter_end.month - 1) // 3) * 3 + 1
+        quarter_start = date(quarter_end.year, first_month, 1)
+    return quarter_start, quarter_end
+
+
+def _check_brand_scope(
+    call: ToolCall, mentioned_ids: set[str], authorized_ids: set[str], brand_count: int
+) -> ToolCall | None:
+    arguments = call.arguments
+    if arguments.brand_id is not None and arguments.brand_id not in authorized_ids:
+        raise HTTPException(status_code=403, detail="Brand is not authorized")
+    is_brand_comparison = (
+        call.name == "compare_performance" and arguments.dimension == "brand"
+    )
+    if len(mentioned_ids) > 1:
+        if not is_brand_comparison or arguments.brand_id is not None:
+            raise HTTPException(
+                status_code=502, detail="Gemini returned a mismatched brand scope."
+            )
+        if arguments.entity_ids is None:
+            arguments = arguments.model_copy(
+                update={"entity_ids": sorted(mentioned_ids)}
+            )
+        elif set(arguments.entity_ids) != mentioned_ids:
+            raise HTTPException(
+                status_code=502, detail="Gemini returned a mismatched brand scope."
+            )
+    elif mentioned_ids:
+        mentioned_id = next(iter(mentioned_ids))
+        if arguments.brand_id not in (None, mentioned_id):
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned a mismatched brand. Please retry.",
+            )
+        if not is_brand_comparison:
+            arguments = arguments.model_copy(update={"brand_id": mentioned_id})
+        elif (
+            arguments.entity_ids is not None
+            and mentioned_id not in arguments.entity_ids
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned a mismatched brand. Please retry.",
+            )
+    elif arguments.brand_id is not None and brand_count > 1:
+        return None
+    return ToolCall(call.name, arguments)
+
+
+def _execute(
+    db: Session, user_id: str, call: ToolCall
+) -> tuple[AnalysisResult | None, str, bool, object | None]:
+    arguments = call.arguments
+    if call.name == "get_sales_summary":
+        summary, empty = get_sales_summary(db, user_id, arguments)
+        scope = ", ".join(summary.brands) or "your assigned brands"
+        period = f"{summary.start_date} to {summary.end_date} (inclusive)"
+        answer = (
+            f"No recorded sales for {scope} from {period}."
+            if empty
+            else (
+                f"{scope} sold SEK {summary.revenue_sek} in revenue and "
+                f"{summary.units_sold} units from {period}."
+            )
+        )
+        return None, answer, empty, summary
+    if call.name == "get_sales_data":
+        result = get_sales_data(db, user_id, arguments)
+    elif call.name == "calculate_metrics":
+        result = calculate_metrics(db, user_id, arguments)
+    elif call.name == "compare_performance":
+        result = compare_performance(db, user_id, arguments)
+    elif call.name == "detect_anomalies":
+        result = detect_anomalies(db, user_id, arguments)
+    elif call.name == "prepare_visualization":
+        result = prepare_visualization(db, user_id, arguments)
+    else:
+        raise HTTPException(
+            status_code=502, detail="Gemini returned an invalid tool call."
+        )
+    return result, _answer(result), _empty(result), None
+
+
+def _empty(result: AnalysisResult) -> bool:
+    if isinstance(result, SalesDataResult):
+        return result.transaction_count == 0
+    if isinstance(result, MetricsResult):
+        return (
+            result.current.transaction_count == 0
+            and result.previous.transaction_count == 0
+        )
+    if isinstance(result, ComparisonResult):
+        if result.rank_by != "revenue" and not result.rows:
+            return False
+        return not any(
+            row.transaction_count or row.previous_transaction_count
+            for row in result.rows
+        )
+    if isinstance(result, AnomaliesResult):
+        return (
+            result.current_transaction_count == 0
+            and result.previous_transaction_count == 0
+        )
+    return len(result.points) == 0
+
+
+def _answer(result: AnalysisResult) -> str:
+    if isinstance(result, SalesDataResult):
+        scope = ", ".join(result.brands) or "your assigned brands"
+        period = f"{result.start_date} to {result.end_date} (inclusive)"
+        if result.transaction_count == 0:
+            return f"No recorded sales for {scope} from {period}."
+        detail = "; ".join(
+            f"{row.label}: SEK {row.revenue_sek}, {row.units_sold} units"
+            for row in result.rows[:5]
+        )
+        return (
+            f"{scope}: SEK {result.revenue_sek} revenue and "
+            f"{result.units_sold} units from {period}."
+            + (f" Top {result.group_by}: {detail}." if detail else "")
+        )
+    if isinstance(result, MetricsResult):
+        current = result.current
+        previous = result.previous
+        if current.transaction_count == 0 and previous.transaction_count == 0:
+            return f"No recorded sales from {current.start_date} to {current.end_date}."
+        change = (
+            f"{result.revenue_change_percent}%"
+            if result.revenue_change_percent is not None
+            else "percentage unavailable because preceding revenue is zero"
+        )
+        details = "; ".join(
+            f"{row.label}: SEK {row.revenue_sek} "
+            f"({row.contribution_percent}% of revenue)"
+            for row in result.groups[:5]
+            if row.contribution_percent is not None
+        )
+        average_price = (
+            f"SEK {result.average_selling_price_sek}"
+            if result.average_selling_price_sek
+            else "unavailable"
+        )
+        return (
+            f"From {current.start_date} to {current.end_date}, "
+            f"{', '.join(current.brands)} "
+            f"recorded SEK {current.revenue_sek} and {current.units_sold} units. "
+            f"The preceding equal-length period ({previous.start_date} to "
+            f"{previous.end_date}) recorded SEK {previous.revenue_sek}; "
+            f"revenue change was SEK {result.revenue_change_sek} ({change}). "
+            f"Average selling price: {average_price}."
+            + (f" Largest contributions: {details}." if details else "")
+        )
+    if isinstance(result, ComparisonResult):
+        if result.rank_by != "revenue" and not result.rows:
+            change_label = "declines" if result.rank_by == "decline" else "increases"
+            return (
+                f"No recorded {result.dimension} revenue {change_label} "
+                f"met this comparison from {result.start_date} to {result.end_date}."
+            )
+        if not result.rows or not any(
+            row.transaction_count or row.previous_transaction_count
+            for row in result.rows
+        ):
+            return (
+                f"No recorded sales to compare from {result.start_date} "
+                f"to {result.end_date}."
+            )
+        details = "; ".join(
+            f"{row.label}: SEK {row.revenue_sek}, change SEK "
+            f"{row.revenue_change_sek} "
+            f"({row.revenue_change_percent}%)"
+            if row.revenue_change_percent is not None
+            else f"{row.label}: SEK {row.revenue_sek}, change SEK "
+            f"{row.revenue_change_sek} (percentage unavailable)"
+            for row in result.rows[:5]
+        )
+        change_label = "declines" if result.rank_by == "decline" else "increases"
+        heading = (
+            f"Largest {result.dimension} revenue {change_label}"
+            if result.rank_by != "revenue"
+            else f"{result.dimension.capitalize()} comparison"
+        )
+        return f"{heading} for {result.start_date} to {result.end_date}: {details}."
+    if isinstance(result, AnomaliesResult):
+        if not (result.current_transaction_count or result.previous_transaction_count):
+            return (
+                f"No recorded sales to assess from {result.start_date} "
+                f"to {result.end_date} or the preceding equal-length period."
+            )
+        if not result.flags:
+            return (
+                f"No changes met the anomaly rules for {', '.join(result.brands)} "
+                f"from {result.start_date} to {result.end_date}. "
+                "This does not prove that sales were stable."
+            )
+        detail = "; ".join(
+            f"{flag.label}: {flag.kind}, {flag.change_percent}% change, "
+            f"SEK {flag.current_revenue_sek}"
+            for flag in result.flags[:5]
+        )
+        return (
+            f"Rule-based sales flags for {result.start_date} to "
+            f"{result.end_date}: {detail}. These changes do not establish a cause."
+        )
+    if not result.points:
+        return (
+            f"No recorded sales to prepare a {result.chart_type} chart "
+            f"for {result.start_date} to {result.end_date}."
+        )
+    detail = "; ".join(
+        f"{point.label}: {point.value} {point.unit}" for point in result.points[:5]
+    )
+    return (
+        f"Prepared {result.chart_type} data for {result.metric} from "
+        f"{result.start_date} to {result.end_date}. Total: {result.total} "
+        f"{'SEK' if result.metric == 'revenue_sek' else 'units'}. {detail}. "
+        "The chat can render this structured data in Milestone 5B.2."
+    )
+
+
 @router.post("/api/ai/ask", response_model=QuestionResponse)
 def ask_question(
     body: QuestionRequest,
@@ -65,60 +364,109 @@ def ask_question(
         raise HTTPException(status_code=403, detail="Invalid CSRF token")
     response.headers["Cache-Control"] = "no-store"
 
+    if re.search(
+        r"\b(profits?|margins?|inventory|stocks?|costs?|cogs)\b",
+        body.question,
+        re.IGNORECASE,
+    ):
+        return QuestionResponse(
+            status="unsupported",
+            answer=(
+                "Profit, margin, cost, and inventory metrics are unavailable "
+                "because the sales dataset has no cost or stock records."
+            ),
+        )
+
     authorized_brands = allowed_brands(db, auth.user.user_id)
     authorized_ids = {brand.brand_id for brand in authorized_brands}
     mentioned_ids = mentioned_brands(body.question, db)
     if mentioned_ids - authorized_ids:
         raise HTTPException(status_code=403, detail="Brand is not authorized")
-    if len(mentioned_ids) > 1:
-        return QuestionResponse(
-            status="unsupported",
-            answer=(
-                "I can summarize one brand or all your brands for a date "
-                "range, but cannot compare brands yet."
-            ),
-        )
 
-    arguments = interpret_question(body.question, authorized_brands)
-    if arguments is None:
+    options = get_options(db, auth.user.user_id)
+    products = list(db.scalars(select(Product)))
+    stores = list(db.scalars(select(Store)))
+    mentioned_products = _mentioned_catalog(
+        body.question, [(item.product_id, item.product_name) for item in products]
+    )
+    mentioned_stores = _mentioned_catalog(
+        body.question, [(item.store_id, item.store_name) for item in stores]
+    )
+    allowed_products = {item.product_id for item in options.products}
+    allowed_stores = {item.store_id for item in options.stores}
+    if mentioned_products - allowed_products:
+        raise HTTPException(status_code=403, detail="Product is not authorized")
+    if mentioned_stores - allowed_stores:
+        raise HTTPException(status_code=404, detail="Store not found")
+    catalog_matches = [
+        f"product {item.product_id}: {item.product_name}"
+        for item in options.products
+        if item.product_id in mentioned_products
+    ]
+    catalog_matches.extend(
+        f"store {item.store_id}: {item.store_name}"
+        for item in options.stores
+        if item.store_id in mentioned_stores
+    )
+    catalog_hints = ", ".join(catalog_matches)
+
+    calls = interpret_question(
+        body.question,
+        authorized_brands,
+        catalog_hints,
+        _latest_complete_quarter(options.max_date),
+    )
+    if not calls:
         return QuestionResponse(
             status="unsupported",
             answer=(
-                "I can answer revenue and units sold for a date range. "
-                "Please ask a sales summary question."
+                "Please ask about recorded sales for a date range using a "
+                "supported metric or comparison."
             ),
         )
-    validate_explicit_quarter(body.question, arguments)
-    if arguments.brand_id is not None and arguments.brand_id not in authorized_ids:
-        raise HTTPException(status_code=403, detail="Brand is not authorized")
-    if mentioned_ids:
-        mentioned_id = next(iter(mentioned_ids))
-        if arguments.brand_id not in (None, mentioned_id):
-            raise HTTPException(
-                status_code=502,
-                detail="Gemini returned a mismatched brand. Please retry.",
+    answers = []
+    analyses = []
+    summary = None
+    empty_results = []
+    for original_call in calls:
+        validate_explicit_quarter(body.question, original_call.arguments)
+        call = _check_brand_scope(
+            original_call, mentioned_ids, authorized_ids, len(authorized_brands)
+        )
+        if call is None:
+            return QuestionResponse(
+                status="unsupported",
+                answer="Please name the brand, or ask about all your assigned brands.",
             )
-        arguments = SalesSummaryArguments(
-            start_date=arguments.start_date,
-            end_date=arguments.end_date,
-            brand_id=mentioned_id,
-        )
-    elif arguments.brand_id is not None and len(authorized_brands) > 1:
-        return QuestionResponse(
-            status="unsupported",
-            answer="Please name the brand, or ask about all your assigned brands.",
-        )
-
-    summary, empty = get_sales_summary(db, auth.user.user_id, arguments)
-    scope = ", ".join(summary.brands) or "your assigned brands"
-    period = f"{summary.start_date} to {summary.end_date} (inclusive)"
-    if empty:
-        answer = f"No recorded sales for {scope} from {period}."
-    else:
-        answer = (
-            f"{scope} sold SEK {summary.revenue_sek} in revenue and "
-            f"{summary.units_sold} units from {period}."
-        )
+        call = _check_entity_scope(call, "product", mentioned_products)
+        call = _check_entity_scope(call, "store", mentioned_stores)
+        if call.name == "compare_performance":
+            rank_by = None
+            if re.search(
+                r"\b(declin\w*|decreas\w*|drop\w*|fall\w*|falling)\b",
+                body.question,
+                re.IGNORECASE,
+            ):
+                rank_by = "decline"
+            elif re.search(
+                r"\b(grow\w*|increas\w*|ris\w*)\b", body.question, re.IGNORECASE
+            ):
+                rank_by = "growth"
+            if rank_by and call.arguments.dimension != "period":
+                call = ToolCall(
+                    call.name, call.arguments.model_copy(update={"rank_by": rank_by})
+                )
+        analysis, answer, empty, tool_summary = _execute(db, auth.user.user_id, call)
+        answers.append(answer)
+        empty_results.append(empty)
+        if analysis is not None:
+            analyses.append(analysis)
+        if tool_summary is not None:
+            summary = tool_summary
     return QuestionResponse(
-        status="empty" if empty else "answered", answer=answer, summary=summary
+        status="empty" if all(empty_results) else "answered",
+        answer="\n\n".join(answers),
+        summary=summary,
+        analysis=analyses[0] if analyses else None,
+        analyses=analyses,
     )
