@@ -14,8 +14,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.database import database_url
-from app.models import Base, Brand, OrderLine, Product, Store, User, UserBrandAccess
+from app.db.database import database_url
+from app.db.models import Base, Brand, OrderLine, Product, Store, User, UserBrandAccess
 
 FieldParser = Callable[[str], Any]
 

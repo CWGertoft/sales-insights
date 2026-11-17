@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session
 
-from app.import_data import import_dataset, load_dataset
-from app.models import Base, Brand, OrderLine, Product, Store, User, UserBrandAccess
+from app.db.models import Base, Brand, OrderLine, Product, Store, User, UserBrandAccess
+from scripts.import_data import import_dataset, load_dataset
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "dataset"
 

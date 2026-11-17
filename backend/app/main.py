@@ -1,22 +1,8 @@
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+"""FastAPI application entry point."""
 
-from app.database import database_is_available
+from fastapi import FastAPI
+
+from app.api.routes import router
 
 app = FastAPI(title="Solvigo Sales Insights")
-
-
-class HealthStatus(BaseModel):
-    status: str
-    database: str
-
-
-@app.get("/api/health", response_model=HealthStatus)
-def health() -> HealthStatus | JSONResponse:
-    if not database_is_available():
-        return JSONResponse(
-            status_code=503,
-            content=HealthStatus(status="error", database="unavailable").model_dump(),
-        )
-    return HealthStatus(status="ok", database="connected")
+app.include_router(router)

@@ -10,8 +10,8 @@ body {
 
 main {
   max-width: 42rem;
-  margin: 16vh auto 0;
-  padding: 0 1.5rem;
+  margin: 4rem auto;
+  padding: 0 1.5rem 3rem;
 }
 
 h1 {
@@ -23,11 +23,15 @@ p {
   color: #475467;
 }
 
+.intro {
+  margin-top: 0;
+}
+
 .status {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
-  margin-top: 2rem;
+  margin: 1.5rem 0;
   padding: 0.8rem 1rem;
   border: 1px solid #d0d5dd;
   border-radius: 0.5rem;
@@ -48,4 +52,78 @@ p {
 
 .status--error .status__indicator {
   background: #f04438;
+}
+
+.panel {
+  padding: 1.5rem;
+  border: 1px solid #d0d5dd;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.panel h2 {
+  margin-top: 0;
+}
+
+.panel__heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.panel__heading p {
+  margin-top: 0;
+}
+
+form {
+  display: grid;
+  gap: 0.6rem;
+}
+
+label {
+  font-weight: 600;
+}
+
+input {
+  padding: 0.7rem;
+  border: 1px solid #98a2b3;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+button {
+  width: fit-content;
+  margin-top: 0.5rem;
+  padding: 0.65rem 1rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: #175cd3;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.brands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+.brands li {
+  padding: 0.55rem 0.8rem;
+  border-radius: 0.4rem;
+  background: #eff8ff;
+  color: #175cd3;
+}
+
+.error {
+  color: #b42318;
 }

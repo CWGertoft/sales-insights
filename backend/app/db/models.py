@@ -61,6 +61,26 @@ class User(Base):
     brand_access: Mapped[list["UserBrandAccess"]] = relationship(back_populates="user")
 
 
+class UserCredential(Base):
+    __tablename__ = "user_credentials"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at_unix: Mapped[int] = mapped_column(nullable=False)
+
+
 class OrderLine(Base):
     __tablename__ = "orders"
     __table_args__ = (

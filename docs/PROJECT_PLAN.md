@@ -37,7 +37,7 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 
 - [x] **Milestone 1:** Foundation and Docker
 - [x] **Milestone 2:** Database schema and CSV import
-- [ ] **Milestone 3:** Authentication and brand authorization
+- [x] **Milestone 3:** Authentication and brand authorization
 - [ ] **Milestone 4:** AI analytics and minimal query flow
 - [ ] **Milestone 5:** Dashboard, verification, and final documentation
 
@@ -99,20 +99,20 @@ The developer case specifies a **private GitHub repository**, a **48-hour submis
 
 ### Scope
 
-- [ ] Provision five pre-existing demo users from `users.csv` with unique, demo-only passwords.
-- [ ] Store **Argon2id password hashes** in PostgreSQL, never plaintext credentials.
-- [ ] Clearly document how reviewers can obtain the _demo-only_ login details. Do not confuse these with production credentials or API keys.
-- [ ] Implement login/logout and a time-limited, HttpOnly cookie-based session with appropriate local cookie/CSRF protections.
-- [ ] Build a minimal login page and an authenticated dashboard shell showing the current user and allowed brands.
-- [ ] Resolve authorized brands **server-side** from `user_brand_access.csv` for every protected data request.
-- [ ] Add focused tests for incorrect passwords, missing authentication, and cross-brand access attempts.
+- [x] Provision five pre-existing demo users from `users.csv` with unique, demo-only passwords.
+- [x] Store **Argon2id password hashes** in PostgreSQL, never plaintext credentials.
+- [x] Clearly document how reviewers can obtain the _demo-only_ login details. Do not confuse these with production credentials or API keys.
+- [x] Implement login/logout and a time-limited, HttpOnly cookie-based session with appropriate local cookie/CSRF protections.
+- [x] Build a minimal login page and an authenticated dashboard shell showing the current user and allowed brands.
+- [x] Resolve authorized brands **server-side** from `user_brand_access.csv` for every protected data request.
+- [x] Add focused tests for incorrect passwords, missing authentication, and cross-brand access attempts.
 
 ### Acceptance criteria
 
-- [ ] All five users can sign in and out using documented demo credentials.
-- [ ] Each user sees only their assigned brands.
-- [ ] A user cannot obtain another brand's data by modifying request parameters or calling an endpoint directly.
-- [ ] Passwords are stored hashed, and protected endpoints reject unauthenticated requests.
+- [x] All five users can sign in and out using documented demo credentials.
+- [x] Each user sees only their assigned brands.
+- [x] A user cannot obtain another brand's data by modifying request parameters or calling an endpoint directly.
+- [x] Passwords are stored hashed, and protected endpoints reject unauthenticated requests.
 
 **Explicitly out of scope:** Registration, password reset, invitations, and production identity management.
 
