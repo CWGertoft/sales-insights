@@ -42,6 +42,30 @@ function periodKeys(kind: PeriodKind, minimum: string, maximum: string): string[
   return keys
 }
 
+function quarterDates(key: string): [string, string] {
+  const year = Number(key.slice(0, 4))
+  const quarter = Number(key.slice(-1))
+  const firstMonth = (quarter - 1) * 3 + 1
+  return [
+    `${year}-${String(firstMonth).padStart(2, '0')}-01`,
+    monthEnd(year, firstMonth + 2),
+  ]
+}
+
+function latestCompleteQuarterKey(maximum: string | null): string {
+  if (!maximum) return '2026-Q2'
+  let year = Number(maximum.slice(0, 4))
+  let quarter = Math.ceil(Number(maximum.slice(5, 7)) / 3)
+  if (maximum < quarterDates(`${year}-Q${quarter}`)[1]) {
+    quarter -= 1
+    if (quarter === 0) {
+      year -= 1
+      quarter = 4
+    }
+  }
+  return `${year}-Q${quarter}`
+}
+
 function periodDates(kind: PeriodKind, key: string, customStart: string, customEnd: string, options: DashboardOptions): [string, string] {
   if (kind === 'custom') return [customStart, customEnd]
   const year = Number(key.slice(0, 4))
@@ -52,10 +76,7 @@ function periodDates(kind: PeriodKind, key: string, customStart: string, customE
     start = `${key}-01`
     end = monthEnd(year, month)
   } else if (kind === 'quarter') {
-    const quarter = Number(key.slice(-1))
-    const month = (quarter - 1) * 3 + 1
-    start = `${year}-${String(month).padStart(2, '0')}-01`
-    end = monthEnd(year, month + 2)
+    [start, end] = quarterDates(key)
   } else {
     start = `${year}-01-01`
     end = `${year}-12-31`
@@ -172,13 +193,14 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
   const [storeId, setStoreId] = useState('')
   const [region, setRegion] = useState('')
   const [periodKind, setPeriodKind] = useState<PeriodKind>('quarter')
-  const [periodKey, setPeriodKey] = useState('2026-Q2')
+  const [periodKey, setPeriodKey] = useState('')
   const [customStart, setCustomStart] = useState('2026-04-01')
   const [customEnd, setCustomEnd] = useState('2026-06-30')
   const [comparisonProductId, setComparisonProductId] = useState('')
   const [comparisonStoreIds, setComparisonStoreIds] = useState<string[]>([])
   const [options, setOptions] = useState<DashboardOptions | null>(null)
   const [overview, setOverview] = useState<DashboardOverview | null>(null)
+  const [overviewRefreshKey, setOverviewRefreshKey] = useState(0)
   const [loadingOptions, setLoadingOptions] = useState(true)
   const [loadingOverview, setLoadingOverview] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -219,7 +241,12 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
   }, [brandId, onSessionExpired])
 
   const keys = useMemo(() => options?.min_date && options.max_date ? periodKeys(periodKind, options.min_date, options.max_date) : [], [options, periodKind])
-  const activeKey = keys.includes(periodKey) ? periodKey : keys[0] ?? periodKey
+  const defaultQuarterKey = latestCompleteQuarterKey(options?.max_date ?? null)
+  const activeKey = keys.includes(periodKey)
+    ? periodKey
+    : periodKind === 'quarter' && keys.includes(defaultQuarterKey)
+      ? defaultQuarterKey
+      : keys[0] ?? periodKey
   const [startDate, endDate] = options ? periodDates(periodKind, activeKey, customStart, customEnd, options) : ['2026-04-01', '2026-06-30']
   const validRange = Boolean(startDate && endDate && startDate <= endDate && (!options?.min_date || startDate >= options.min_date) && (!options?.max_date || endDate <= options.max_date))
   const filters: DashboardFilters = useMemo(() => ({ start_date: startDate, end_date: endDate, brand_id: brandId, product_id: productId, store_id: storeId, region }), [startDate, endDate, brandId, productId, storeId, region])
@@ -239,11 +266,11 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingOverview(false) })
     return () => controller.abort()
-  }, [options, validRange, filters, comparisonProductId, comparisonStoreIds, onSessionExpired])
+  }, [options, validRange, filters, comparisonProductId, comparisonStoreIds, overviewRefreshKey, onSessionExpired])
 
   function changeBrand(value: string) {
     setBrandId(value)
-    setOptions(null)
+    if (value !== brandId) setOptions(null)
     setOverview(null)
     setProductId('')
     setStoreId('')
@@ -266,9 +293,11 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
   function resetFilters() {
     changeBrand(options?.brands.length === 1 ? options.brands[0].brand_id : '')
     setPeriodKind('quarter')
-    setPeriodKey('2026-Q2')
-    setCustomStart('2026-04-01')
-    setCustomEnd('2026-06-30')
+    setPeriodKey(defaultQuarterKey)
+    const [resetStart, resetEnd] = quarterDates(defaultQuarterKey)
+    setCustomStart(resetStart)
+    setCustomEnd(resetEnd)
+    setOverviewRefreshKey((current) => current + 1)
   }
 
   const filteredStores = options?.stores.filter((store) => !region || store.region === region) ?? []
@@ -305,7 +334,7 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
         <div className="field"><label htmlFor="store">Store</label><select id="store" value={storeId} onChange={(event) => changeStore(event.target.value)}><option value="">All stores</option>{filteredStores.map((store) => <option key={store.store_id} value={store.store_id}>{store.store_name}</option>)}</select></div>
       </div>}
       {!validRange && <p role="alert" className="field-error">Choose a date range within the available data, with From before To.</p>}
-      <div className="drawer-actions"><button className="text-button" type="button" onClick={resetFilters}>Reset to Q2 2026</button><button className="primary-button" type="button" onClick={() => setFiltersOpen(false)}>View dashboard</button></div>
+      <div className="drawer-actions"><button className="text-button" type="button" title="Reset filters to the latest complete quarter" onClick={resetFilters}>Reset filters</button><button className="primary-button" type="button" onClick={() => setFiltersOpen(false)}>View dashboard</button></div>
     </dialog>
     {error && <div className="error-banner" role="alert">{error}</div>}
     <section aria-label="Key performance indicators" className="kpi-grid">

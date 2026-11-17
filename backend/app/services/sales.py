@@ -2,8 +2,8 @@
 
 from sqlalchemy.orm import Session
 
+from app.analytics.sales import get_sales_data
 from app.schemas.ai import SalesDataArguments, SalesSummary, SalesSummaryArguments
-from app.services.analytics import get_sales_data
 
 
 def get_sales_summary(

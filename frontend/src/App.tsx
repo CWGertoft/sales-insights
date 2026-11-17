@@ -1,6 +1,7 @@
 import { type FormEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type AuthState, ApiError, getAuth, login, logout } from './auth'
 import { askQuestion, type QuestionResponse } from './ai'
+import { ChatChart, ChatTable } from './ChatVisualization'
 import { Dashboard } from './SalesDashboard'
 import { formatDate, formatMoney, formatNumber } from './dashboardApi'
 import { fetchHealth } from './health'
@@ -60,7 +61,11 @@ function QuestionComposer({ question, setQuestion, onSubmit, asking, composerRef
 
 function AssistantMessage({ response }: { response: QuestionResponse }) {
   return <div className="chat-answer">
-    <p>{response.answer}</p>
+    {response.blocks.map((block, index) => block.type === 'text'
+      ? <p key={index}>{block.content}</p>
+      : block.type === 'chart'
+        ? <ChatChart key={index} block={block} />
+        : <ChatTable key={index} block={block} />)}
     {response.summary && <dl className="answer-facts">
       <div><dt>Revenue</dt><dd>{formatMoney(response.summary.revenue_sek)}</dd></div>
       <div><dt>Units sold</dt><dd>{formatNumber(response.summary.units_sold)}</dd></div>
@@ -236,7 +241,10 @@ function App() {
     setAsking(true)
     if (!chatOpen) changeChatView(true)
     try {
-      const response = await askQuestion(submitted, auth.csrf_token)
+      const previousContext = chatSessions.find((session) => session.id === targetChatId)
+        ?.messages.slice().reverse().find((message) => message.role === 'assistant')
+        ?.response?.context_token
+      const response = await askQuestion(submitted, auth.csrf_token, previousContext)
       const reply: ChatEntry = { id: ++messageId.current, role: 'assistant', text: response.answer, response }
       setChatSessions((current) => current.map((session) => session.id === targetChatId
         ? { ...session, messages: [...session.messages, reply] }
@@ -309,7 +317,7 @@ function App() {
           {activeChat?.error && <p role="alert" className="field-error">{activeChat.error}</p>}
         </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p></div>}
         <QuestionComposer question={question} setQuestion={setQuestion} onSubmit={handleQuestion} asking={asking} composerRef={composerRef} />
-        {chatOpen && <p className="chat-note">Each question is evaluated independently. Dashboard filters do not apply to Gemini questions.</p>}
+        {chatOpen && <p className="chat-note">Chart and table follow-ups can reuse the previous result. Dashboard filters do not apply to Gemini questions.</p>}
         {!chatOpen && asking && <div className="hero-loading" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
       </section>
       <Dashboard key={auth.user.user_id} onSessionExpired={clearSession} subdued={chatOpen} />
