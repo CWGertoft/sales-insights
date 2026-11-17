@@ -16,6 +16,9 @@ services:
 
   backend:
     build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       POSTGRES_HOST: db
       POSTGRES_DB: ${POSTGRES_DB:-solvigo}
