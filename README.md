@@ -1,6 +1,6 @@
 # Solvigo Sales Insights
 
-Milestone 4 adds a minimal Gemini-powered sales question flow to the existing demo login. Gemini chooses a single read-only sales summary tool; FastAPI calculates and formats the answer from authorized PostgreSQL rows. The live flow was verified with Gemini 3.1 Flash-Lite and approved by the repository owner.
+Milestone 5A adds an AI-first, personalized sales dashboard to the verified Milestone 4 Gemini question flow. FastAPI computes the dashboard from authorized PostgreSQL rows; Gemini still uses its original single read-only sales summary tool. The two planned advanced Gemini tools are reserved for Milestone 5B.
 
 ## Start and load data
 
@@ -13,7 +13,7 @@ docker compose exec backend python -m scripts.import_data
 docker compose exec backend python -m scripts.seed_demo_credentials
 ```
 
-Open [http://localhost:5173](http://localhost:5173). The page checks `/api/health`, shows a login form, and displays the signed-in user's allowed brands and a sales question form. The first command starts the three services; the remaining commands create or update the schema, load the six original CSV files, and add demo-only password hashes. The import and credential seed can both be rerun without duplicating rows or replacing existing hashes. Without a Gemini key, the rest of the app still starts; the question form shows a configuration error.
+Open [http://localhost:5173](http://localhost:5173). After login, the page shows an AI question input, four dashboard metrics, and tabbed sales analytics. The first command starts the three services; the remaining commands create or update the schema, load the six original CSV files, and add demo-only password hashes. The import and credential seed can both be rerun without duplicating rows or replacing existing hashes. Without a Gemini key, the dashboard still works; AI questions show a configuration error.
 
 Stop with `docker compose down`. PostgreSQL data persists in the `postgres_data` volume. To delete **all local database data**, run `docker compose down -v` and repeat the setup commands above.
 
@@ -38,6 +38,18 @@ The browser sends login credentials to FastAPI through Vite's `/api` proxy. Fast
 `GET /api/auth/me` returns the current user and CSRF token. `GET /api/brands` returns only assigned brands, and `GET /api/brands/{brand_id}` returns one brand only when the signed-in user has access. Both queries resolve membership in `user_brand_access` on the server for the current session; request parameters cannot set the user or access list. Missing authentication returns 401. A forbidden brand returns 404 without revealing whether it exists. `GET /api/health` remains public and checks real PostgreSQL connectivity.
 
 `POST /api/ai/ask` accepts `{ "question": "..." }` with the session cookie and `X-CSRF-Token`. It checks the browser origin, resolves the user from the session, and rejects explicit unauthorized brand names/IDs before calling Gemini. Gemini receives the question and **only the signed-in user's brand names/IDs**, not raw sales or database credentials. Its sole declared function is `get_sales_summary(start_date, end_date, brand_id?)`. The backend validates its arguments, enforces `user_brand_access` in parameterized SQL, and builds the displayed answer from the query result. Revenue sums `orders.line_total_sek`; units sum `orders.quantity`; dates are inclusive. An omitted brand ID means all authorized brands. Explicit named brands are enforced even if Gemini omits the filter. Questions outside this one-tool scope return an unsupported response; empty periods return no recorded sales. Missing keys, rate limits, and provider errors appear as clear errors without fabricated figures.
+
+## Milestone 5A dashboard
+
+The home page opens at **Q2 2026**. The Filter button opens a right-side drawer with month, quarter, year, custom date, brand, product, region, and store controls. Single-brand users are scoped to their only assigned brand; multi-brand users start with all assigned brands. Changing a brand clears dependent product, store, region, and comparison selections. Reset returns to Q2 2026. The selected dates and scope are shown above the four KPI cards.
+
+The cards show revenue, change from the immediately preceding equal-length period, units sold, and the number of stores with recorded sales. When previous revenue is zero, the percentage is unavailable. The analytics tabs show revenue over time, the five highest-revenue products, a store table sortable by revenue or units, and an authorized product comparison across two or more stores. The comparison's selected stores define that view; the global store filter is included until removed. Zero in a comparison means no recorded sales, with no implied explanation. The 2026 year view ends on the dataset's latest date in June and labels its actual range.
+
+`GET /api/dashboard/options?brand_id=...` returns only authorized brands/products and stores with authorized historical sales, plus regions and available date bounds. `GET /api/dashboard/overview` accepts required inclusive `start_date` and `end_date` and optional `brand_id`, `product_id`, `store_id`, `region`, `comparison_product_id`, and repeated `comparison_store_id` parameters. Both endpoints require a valid session and return `Cache-Control: no-store`. The service in `backend/app/services/dashboard.py` validates selections and joins `user_brand_access` using the session user in **every sales query**. SQL uses a half-open interval internally, with the public end date included. Amounts are returned as decimal strings, formatted in Swedish locale by the browser. The service groups daily SQL totals into day, month, or quarter trend points and fills zero-sales intervals.
+
+The AI input stays on the same page. Sending the first question moves the input to the bottom of a viewport-height chat panel as the dashboard cards and analytics move below it. Escape returns to the welcome view, and History reopens earlier chats from the current page session. New chat returns to the welcome view without creating an empty history entry. Chat history lives in browser memory and is cleared on reload or logout; it is not stored on the server. The KPI cards are visually subdued while a chat is open. **Each question is independent:** the existing Gemini endpoint does not receive dashboard filters or previous chat turns. The current AI response contract supplies a sales summary only, so Gemini-generated product rankings, tables, and charts await the Milestone 5B tools. The dashboard's deterministic product, store, and trend views are available now.
+
+For this milestone, the backend suite passed **43 tests**, including dataset-derived revenue, period comparison, date boundaries, rankings, zero-sales comparisons, and authorization across all five accounts. The frontend build and lint passed. A live browser check covered desktop, tablet, and mobile layouts, filter changes, analytics tabs, comparison, profile controls, and a real Gemini summary. The five accounts' Q2 dashboard API responses were checked against the running PostgreSQL database. For Johan, Q2 revenue was **SEK 1,154,479**, units **14,803**, and active stores **28**; independent SQL returned the same values. Anna's top-five product ranking and top-three store totals also matched independent SQL. The responsive checks found no page-level horizontal overflow at 390, 768, or 1536 pixels.
 
 This is demo authentication: credentials are intentionally published, local HTTP is supported, and there is no registration, reset, request rate limiting, or production identity management. The AI flow handles Gemini rate-limit errors but cannot prevent a user's questions from consuming their own API quota.
 
@@ -78,7 +90,7 @@ npm run build
 npm test
 ```
 
-The backend tests include all five user permissions, invalid passwords, missing or expired sessions, CSRF, logout, cross-brand endpoint requests, real dataset calculations, and mocked Gemini function calls. The frontend tests check request headers, payload, and API error handling. These tests make **no live Gemini calls**. For a host-run Vite server, set `API_PROXY_TARGET=http://localhost:8000`; the default proxy target is `http://backend:8000` inside Compose.
+The backend tests include all five user permissions, invalid passwords, missing or expired sessions, CSRF, logout, cross-brand endpoint requests, dashboard calculations, and mocked Gemini function calls. The frontend tests check AI request headers, payload, and API error handling. These tests make **no live Gemini calls**. For a host-run Vite server, set `API_PROXY_TARGET=http://localhost:8000`; the default proxy target is `http://backend:8000` inside Compose.
 
 ## Live Gemini verification
 

@@ -1,3 +1,5 @@
+import { ApiError } from './auth.ts'
+
 export type SalesSummary = {
   start_date: string
   end_date: string
@@ -56,7 +58,10 @@ export async function askQuestion(question: string, csrfToken: string): Promise<
     } catch {
       // Preserve the HTTP status if the response does not contain JSON.
     }
-    throw new Error(typeof detail === 'string' ? detail : `Question failed (${response.status}).`)
+    throw new ApiError(
+      typeof detail === 'string' ? detail : `Question failed (${response.status}).`,
+      response.status,
+    )
   }
   return parseQuestionResponse(await response.json())
 }
