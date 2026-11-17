@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.db.database import get_db
-from app.db.models import Base
+from app.db.models import Base, UserBrandAccess
 from app.main import app
 from app.schemas.ai import SalesSummaryArguments
 from scripts.import_data import import_dataset
@@ -104,10 +104,15 @@ def gemini(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         yield factory.return_value.__enter__.return_value.models.generate_content
 
 
-def ask(client: TestClient, csrf: str, question: str) -> object:
+def ask(
+    client: TestClient, csrf: str, question: str, context_token: str | None = None
+) -> object:
     return client.post(
         "/api/ai/ask",
-        json={"question": question},
+        json={
+            "question": question,
+            **({"context_token": context_token} if context_token else {}),
+        },
         headers={"Origin": "http://localhost:5173", "X-CSRF-Token": csrf},
     )
 
@@ -579,7 +584,7 @@ def test_anomaly_rules_and_visualization_payloads(
     assert product_pie.status_code == 200
     product_chart = product_pie.json()["analysis"]
     assert product_chart["truncated"] is True
-    assert len(product_chart["points"]) == 20
+    assert len(product_chart["points"]) == 8
     assert product_chart["points"][-1]["label"] == "Other"
     assert sum(Decimal(point["value"]) for point in product_chart["points"]) == Decimal(
         product_chart["total"]
@@ -800,3 +805,276 @@ def test_missing_business_metrics_are_reported_unavailable(
     assert response.json()["status"] == "unsupported"
     assert "unavailable" in response.json()["answer"]
     gemini.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("question", "arguments", "expected_types"),
+    [
+        (
+            "Show revenue by store as a bar chart in Q2 2026",
+            {"group_by": "store", "chart_type": "bar"},
+            ["text", "chart"],
+        ),
+        (
+            "Show sales performance over time as a line chart in Q2 2026",
+            {"group_by": "month", "chart_type": "line"},
+            ["text", "chart"],
+        ),
+        (
+            "Create a table of the top 10 products in Q2 2026",
+            {"group_by": "product", "chart_type": "table"},
+            ["text", "table"],
+        ),
+        (
+            "Show product mix as a pie chart in Q2 2026",
+            {"group_by": "product", "chart_type": "pie"},
+            ["text", "chart"],
+        ),
+        (
+            "Compare revenue by brand and show both a bar chart and a table in Q2 2026",
+            {"group_by": "brand", "chart_type": "bar"},
+            ["text", "chart", "table", "text"],
+        ),
+    ],
+)
+def test_rich_responses_use_verified_dataset(
+    client: TestClient,
+    gemini: MagicMock,
+    question: str,
+    arguments: dict[str, str],
+    expected_types: list[str],
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30", **arguments},
+        name="prepare_visualization",
+    )
+    response = ask(client, account["csrf_token"], question)
+    assert response.status_code == 200
+    result = response.json()
+    assert [block["type"] for block in result["blocks"]] == expected_types
+    expected_revenue, _ = csv_totals(
+        {"B01", "B02", "B03"}, date(2026, 4, 1), date(2026, 6, 30)
+    )
+    assert result["analysis"]["total"] == expected_revenue
+    assert result["context_token"]
+    if "chart" in expected_types:
+        chart = next(block for block in result["blocks"] if block["type"] == "chart")
+        assert chart["data"]["total"] == expected_revenue
+        assert chart["data"]["start_date"] == "2026-04-01"
+        assert chart["config"]["unit"] == "SEK"
+        if (
+            chart["chart_type"] in ("line", "pie", "bar")
+            and not chart["data"]["truncated"]
+        ):
+            assert sum(
+                Decimal(point["value"]) for point in chart["data"]["points"]
+            ) == Decimal(expected_revenue)
+        if chart["chart_type"] == "line":
+            assert [point["key"] for point in chart["data"]["points"]] == [
+                "2026-04-01",
+                "2026-05-01",
+                "2026-06-01",
+            ]
+        if chart["chart_type"] == "pie":
+            assert len(chart["data"]["points"]) <= 8
+            assert chart["data"]["points"][-1]["label"] == "Other"
+            assert sum(
+                Decimal(point["value"]) for point in chart["data"]["points"]
+            ) == Decimal(expected_revenue)
+    if "table" in expected_types:
+        table = next(block for block in result["blocks"] if block["type"] == "table")
+        assert table["period"] == {"start_date": "2026-04-01", "end_date": "2026-06-30"}
+        assert table["rows"]
+        if "top 10" in question:
+            assert len(table["rows"]) == 10
+            assert [row["cells"][1] for row in table["rows"]] == [
+                point["value"] for point in result["analysis"]["points"][:10]
+            ]
+        if "both" in question:
+            chart = result["blocks"][1]
+            assert [row["cells"][1] for row in table["rows"]] == [
+                point["value"] for point in chart["data"]["points"]
+            ]
+            assert "Largest brand" in result["blocks"][-1]["content"]
+
+
+def test_presentation_followup_reuses_signed_result_without_new_tool_call(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "group_by": "store",
+            "chart_type": "bar",
+        },
+        name="prepare_visualization",
+    )
+    first = ask(
+        client, account["csrf_token"], "Show revenue by store as a bar chart in Q2 2026"
+    )
+    assert first.status_code == 200
+    token = first.json()["context_token"]
+    with patch("app.ai.conversation.execute_tool") as execute:
+        second = ask(
+            client, account["csrf_token"], "Show the same data as a table", token
+        )
+        assert second.status_code == 200
+        execute.assert_not_called()
+    assert gemini.call_count == 1
+    assert [block["type"] for block in second.json()["blocks"]] == ["text", "table"]
+    assert (
+        second.json()["blocks"][1]["rows"][0]["cells"][1]
+        == first.json()["analysis"]["points"][0]["value"]
+    )
+
+    third = ask(
+        client,
+        account["csrf_token"],
+        "Turn that into a bar chart",
+        second.json()["context_token"],
+    )
+    assert third.status_code == 200
+    assert [block["type"] for block in third.json()["blocks"]] == ["text", "chart"]
+    assert gemini.call_count == 1
+
+    tampered = ask(
+        client,
+        account["csrf_token"],
+        "Show the same data as a table",
+        token[:-1] + ("A" if token[-1] != "A" else "B"),
+    )
+    assert tampered.status_code == 422
+    other = login(client, "U01")
+    assert (
+        ask(
+            client, other["csrf_token"], "Show the same data as a table", token
+        ).status_code
+        == 422
+    )
+
+
+def test_chart_schema_rejects_unverified_shapes() -> None:
+    from app.schemas.charts import ChartBlock, VisualizationResult
+
+    data = {
+        "chart_type": "pie",
+        "metric": "revenue_sek",
+        "group_by": "brand",
+        "start_date": "2026-04-01",
+        "end_date": "2026-06-30",
+        "brands": ["Fjällkraft"],
+        "filters": {},
+        "points": [
+            {
+                "key": "B01",
+                "label": "Fjällkraft",
+                "value": "10.00",
+                "unit": "SEK",
+                "percentage": "100.0",
+            }
+        ],
+        "total": "10.00",
+        "truncated": False,
+    }
+    assert VisualizationResult.model_validate(data).total == "10.00"
+    with pytest.raises(ValidationError):
+        VisualizationResult.model_validate({**data, "chart_type": "scatter"})
+    with pytest.raises(ValidationError):
+        VisualizationResult.model_validate({**data, "total": "11.00"})
+    with pytest.raises(ValidationError):
+        VisualizationResult.model_validate(
+            {**data, "points": [{**data["points"][0], "value": "-1"}]}
+        )
+    with pytest.raises(ValidationError):
+        ChartBlock.model_validate(
+            {
+                "chart_type": "bar",
+                "title": "Wrong",
+                "data": data,
+                "config": {"x_label": "Brand", "y_label": "Revenue", "unit": "SEK"},
+            }
+        )
+
+
+def test_signed_context_expires_when_brand_access_changes(
+    client: TestClient, database: object, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "group_by": "store",
+            "chart_type": "bar",
+        },
+        name="prepare_visualization",
+    )
+    first = ask(
+        client, account["csrf_token"], "Show store revenue as a bar chart in Q2 2026"
+    )
+    token = first.json()["context_token"]
+    assert token
+    with Session(database) as db:
+        access = db.get(UserBrandAccess, ("U02", "B03"))
+        assert access is not None
+        db.delete(access)
+        db.commit()
+    try:
+        result = ask(
+            client, account["csrf_token"], "Show the same data as a table", token
+        )
+        assert result.status_code == 422
+        assert gemini.call_count == 1
+    finally:
+        with Session(database) as db:
+            db.add(UserBrandAccess(user_id="U02", brand_id="B03"))
+            db.commit()
+
+
+def test_gemini_date_sentence_comma_is_normalized_narrowly(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U01")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30,"}
+    )
+    response = ask(client, account["csrf_token"], "Sales in Q2 2026?")
+    assert response.status_code == 200
+    assert response.json()["summary"]["end_date"] == "2026-06-30"
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30,,"}
+    )
+    assert ask(client, account["csrf_token"], "Sales in Q2 2026?").status_code == 502
+
+
+def test_units_chart_uses_authorized_unit_totals_and_units_ranking(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "group_by": "brand",
+            "chart_type": "bar",
+            "metric": "units_sold",
+        },
+        name="prepare_visualization",
+    )
+    response = ask(
+        client,
+        account["csrf_token"],
+        "Show units sold by brand as a bar chart in Q2 2026",
+    )
+    assert response.status_code == 200
+    chart = response.json()["blocks"][1]
+    assert chart["config"]["unit"] == "units"
+    values = [point["value"] for point in chart["data"]["points"]]
+    assert values == sorted(values, reverse=True)
+    _, expected_units = csv_totals(
+        {"B01", "B02", "B03"}, date(2026, 4, 1), date(2026, 6, 30)
+    )
+    assert sum(values) == expected_units

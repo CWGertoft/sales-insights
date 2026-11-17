@@ -6,11 +6,18 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.charts import (
+    ContentBlock,
+    Grouping,
+    VisualizationResult,
+)
+
 
 class QuestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     question: str = Field(min_length=3, max_length=1000)
+    context_token: str | None = Field(default=None, max_length=100_000)
 
 
 class SalesSummaryArguments(BaseModel):
@@ -38,9 +45,6 @@ class SalesSummaryArguments(BaseModel):
         if (self.end_date - self.start_date).days > 1826:
             raise ValueError("date range must be five years or less")
         return self
-
-
-Grouping = Literal["none", "product", "brand", "store", "day", "month"]
 
 
 class SalesDataArguments(SalesSummaryArguments):
@@ -158,6 +162,7 @@ class ComparisonResult(BaseModel):
     previous_start_date: date
     previous_end_date: date
     brands: list[str]
+    filters: dict[str, str] = Field(default_factory=dict)
     rows: list[PerformanceRow]
 
 
@@ -184,27 +189,6 @@ class AnomaliesResult(BaseModel):
     flags: list[AnomalyFlag]
 
 
-class VisualizationPoint(BaseModel):
-    key: str
-    label: str
-    value: str | int
-    unit: Literal["SEK", "units"]
-    percentage: str | None = None
-
-
-class VisualizationResult(BaseModel):
-    type: Literal["visualization"] = "visualization"
-    chart_type: Literal["bar", "line", "pie", "table"]
-    metric: Literal["revenue_sek", "units_sold"]
-    group_by: Grouping
-    start_date: date
-    end_date: date
-    brands: list[str]
-    points: list[VisualizationPoint]
-    total: str | int
-    truncated: bool
-
-
 AnalysisResult = (
     SalesDataResult
     | MetricsResult
@@ -228,3 +212,5 @@ class QuestionResponse(BaseModel):
     summary: SalesSummary | None = None
     analysis: AnalysisResult | None = Field(default=None, discriminator="type")
     analyses: list[AnalysisResult] = Field(default_factory=list)
+    blocks: list["ContentBlock"] = Field(default_factory=list)
+    context_token: str | None = None

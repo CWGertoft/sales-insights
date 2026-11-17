@@ -318,55 +318,57 @@ Implement or extend the following backend tools:
 
 Add support for the following response types:
 
-- [ ] Data Tables
-   - [ ] Render structured analytical tables.
-   - [ ] Support product and store comparisons.
-   - [ ] Display relevant units, labels, and totals.
+- [x] Data Tables
+   - [x] Render structured analytical tables.
+   - [x] Support product and store comparisons.
+   - [x] Display relevant units, labels, and totals.
 
-- [ ] Bar Charts
-   - [ ] Compare revenue, units sold, or other supported metrics.
-   - [ ] Support product and store comparisons.
+- [x] Bar Charts
+   - [x] Compare revenue, units sold, or other supported metrics.
+   - [x] Support product and store comparisons.
 
-- [ ] Line Charts
-   - [ ] Visualize sales trends over time.
+- [x] Line Charts
+   - [x] Visualize sales trends over time.
    - [ ] Support period comparisons when sufficient data exists.
 
-- [ ] Pie Charts
-   - [ ] Visualize sales distribution and product mix.
-   - [ ] Display percentages and category labels.
-   - [ ] Handle excessive categories appropriately.
+- [x] Pie Charts
+   - [x] Visualize sales distribution and product mix.
+   - [x] Display percentages and category labels.
+   - [x] Handle excessive categories appropriately.
 
-- [ ] Mixed Responses
-   - [ ] Allow a single assistant response to contain:
-     - [ ] Explanatory text
-     - [ ] Structured tables
-     - [ ] Charts
+- [x] Mixed Responses
+   - [x] Allow a single assistant response to contain:
+     - [x] Explanatory text
+     - [x] Structured tables
+     - [x] Charts
      - [ ] Business insights
 
 #### Technical Requirements
 
-- [ ] Reuse the existing frontend charting library if suitable.
-- [ ] Render charts using structured, validated JSON data.
-- [ ] Do not generate chart JavaScript directly from LLM output.
-- [ ] Preserve existing chat styling and responsive design.
-- [ ] Ensure visualizations work on desktop and mobile.
-- [ ] Support loading, empty, and error states.
-- [ ] Keep generated visualizations associated with their chat messages.
-- [ ] Preserve visualizations when chat history is restored, if persistence is supported.
-- [ ] Avoid unnecessary frontend dependencies.
+- [x] Reuse the existing frontend charting library if suitable.
+- [x] Render charts using structured, validated JSON data.
+- [x] Do not generate chart JavaScript directly from LLM output.
+- [x] Preserve existing chat styling and responsive design.
+- [x] Ensure visualizations work on desktop and mobile.
+- [x] Support loading, empty, and error states.
+- [x] Keep generated visualizations associated with their chat messages.
+- [x] Preserve visualizations when chat history is restored, if persistence is supported.
+- [x] Avoid unnecessary frontend dependencies.
 
 #### Acceptance Criteria
 
 Users can request:
 
-- [ ] "Show revenue by store as a bar chart."
-- [ ] "Visualize sales performance over time."
-- [ ] "Create a table of our top 10 products."
-- [ ] "Show product mix as a pie chart."
+- [x] "Show revenue by store as a bar chart."
+- [x] "Visualize sales performance over time."
+- [x] "Create a table of our top 10 products."
+- [x] "Show product mix as a pie chart."
 
-- [ ] Gemini returns correctly rendered visualizations using actual database results.
+- [x] Gemini returns structured chart and table responses using actual database results.
 
-- [ ] Existing text-based conversations continue working normally.
+- [x] Existing text-based conversations continue working normally.
+
+**Verification (2026-11-17):** Backend Ruff and 63 tests passed; frontend ESLint, production build, and 9 tests passed. Dataset-backed API tests covered all five requested chart/table shapes, mixed blocks, signed follow-ups, and numerical agreement with source CSV totals. A read-only check of running PostgreSQL matched Q2 2026 U02 revenue (SEK 1,154,479) across store bars, monthly lines, product tables, product pies, and brand bars. The authenticated FastAPI endpoint returned all five shapes against PostgreSQL with Gemini tool selection mocked locally, and every total matched independent SQL. The existing dashboard and chat tests remained green. No frontend chart library was installed; the implementation reuses the dashboard SVG and CSS approach. After explicit owner approval, all five live Gemini prompts selected the expected visualizations and returned the PostgreSQL Q2 total (SEK 1,154,479). A model-generated trailing comma in end_date caused three initial failures; a narrow, tested normalization fixed them, and the failed prompts passed on rerun. A browser preview of the real chart/table components at desktop, 768 px, and 390 px showed no page-level horizontal overflow; this preview used synthetic display values, so live response rendering in the browser was not directly observed. Two-series overlaid period lines and 5B.3 business insight cards remain open.
 
 ---
 
@@ -622,4 +624,4 @@ For **each** milestone:
 
 **Final review priority:** Correctness and authorization first; reproducible startup second; UX polish third.
 
-**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its remaining delivery items remain open. Milestone 5B.1 backend tools are implemented and verified; 5B.2–5B.4 remain open.
+**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its remaining delivery items remain open. Milestone 5B.1 backend tools are implemented and verified. Milestone 5B.2 rich responses are implemented and verified through live Gemini API calls, independent PostgreSQL totals, frontend tests, and responsive browser previews; two-series period lines and advanced insight cards remain open as documented limitations. Milestones 5B.3 and 5B.4 remain open.

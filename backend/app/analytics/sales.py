@@ -25,9 +25,8 @@ from app.schemas.ai import (
     SalesDataResult,
     SalesRow,
     VisualizationArguments,
-    VisualizationPoint,
-    VisualizationResult,
 )
+from app.schemas.charts import VisualizationPoint, VisualizationResult
 from app.schemas.dashboard import BrandOption, DashboardFilters, DashboardOptions
 from app.services.dashboard import (
     authorized_orders,
@@ -342,6 +341,7 @@ def compare_performance(
         previous_start_date=start,
         previous_end_date=end,
         brands=current.brands,
+        filters=current.filters,
         rows=results,
     )
 
@@ -497,11 +497,14 @@ def prepare_visualization(
                 month_index = cursor.year * 12 + cursor.month
                 cursor = date(month_index // 12, month_index % 12 + 1, 1)
         rows = filled
-    truncated = arguments.chart_type != "line" and len(rows) > 20
+    if arguments.chart_type != "line" and arguments.metric == "units_sold":
+        rows = sorted(rows, key=lambda row: (-row.units_sold, row.label, row.key))
+    limit = 8 if arguments.chart_type == "pie" else 20
+    truncated = arguments.chart_type != "line" and len(rows) > limit
     if truncated:
         if arguments.chart_type == "pie":
-            kept = rows[:19]
-            other = rows[19:]
+            kept = rows[: limit - 1]
+            other = rows[limit - 1 :]
             rows = [
                 *kept,
                 SalesRow(
@@ -513,7 +516,7 @@ def prepare_visualization(
                 ),
             ]
         else:
-            rows = rows[:20]
+            rows = rows[:limit]
     metric = arguments.metric
     total = Decimal(str(getattr(data, metric)))
     return VisualizationResult(
@@ -523,6 +526,7 @@ def prepare_visualization(
         start_date=data.start_date,
         end_date=data.end_date,
         brands=data.brands,
+        filters=data.filters,
         points=[
             VisualizationPoint(
                 key=row.key,
