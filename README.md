@@ -174,3 +174,47 @@ Earlier live API tests passed with Gemini 3.1 Flash-Lite on 2026-11-17: Anna's Q
 6. Sign out and sign in as **Johan Berg**. Ask **“How much did my brands sell in Q2 2026?”** Verify the answer lists only Fjällkraft, Averma, and Polarglans. Repeat the SQL above after changing `access.user_id` to `'U02'` and removing `AND p.brand_id = 'B01'`. The supplied dataset gives **SEK 1,154,479.00** and **14,803 units**. Ask about Lumo and confirm denial.
 
 If Gemini returns a rate-limit or model error, check the key, model access, and quota, then retry. Do not count the live test as passed until an actual request and SQL comparison succeed.
+
+## Final verification (Milestone 5)
+
+Verification on 2026-11-18 passed 108 backend tests, 52 real HTTP/PostgreSQL
+integration tests, and 12 frontend tests, plus lint, formatting, and production
+build checks. All five users' authorized dashboard totals matched independent SQL.
+Live Gemini totals matched SQL for U02, U03, and U05; U01, U04, and a complete live
+follow-up conversation remain unverified because of provider 503 responses. The
+verdict is **PASS WITH LIMITATIONS — Review required**. The frontend development
+dependency picomatch also has an upstream advisory with no published patch;
+`npm audit --omit=dev` reported zero vulnerabilities.
+
+The fixed case dataset's reporting coverage is January 1, 2025 through June 30,
+2026. These bounds are declared in `backend/app/services/dashboard.py`. A brand's
+last transaction can precede the reporting cutoff (Averma ends June 28); that does
+not make Q2 incomplete. Update the coverage constants when replacing this dataset.
+The 2026 year view stops at June 30. Comparisons still use the immediately preceding
+equal-length period; Q2's 91-day comparison starts December 31, 2025.
+
+To reproduce verification without touching the usual database or its volume:
+
+```sh
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml up -d --build --wait
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T backend alembic upgrade head
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T backend python -m scripts.import_data
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T backend python -m scripts.seed_demo_credentials
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T backend pip install -r requirements-dev.txt
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T -e APP_ORIGIN=http://localhost:5173 backend python -m pytest -q
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T -e SOLVIGO_VERIFY_POSTGRES=1 backend python -m pytest tests/test_postgres_verification.py -q
+docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml exec -T frontend sh -c 'npm test && npm run lint && npm run build'
+```
+
+The isolated UI is at [http://localhost:15173](http://localhost:15173), and the API
+is at [http://localhost:18000](http://localhost:18000). This override deliberately
+omits `backend/.env` and disables live Gemini. Its opt-in integration suite runs
+real TCP requests against FastAPI and real PostgreSQL, mocking only Gemini and its
+interpretation replies. The normal suite skips these PostgreSQL-only tests; the
+second test command executes them explicitly. Use only this disposable project
+for those tests because they save/reset preferences and expire a test session.
+
+Stop only this stack with
+`docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml down`.
+This preserves its separate database volume and leaves the usual stack untouched.
+Database connection failures return a sanitized, retryable 503 response.

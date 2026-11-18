@@ -398,3 +398,12 @@ def test_kpi_preferences_reject_invalid_input_and_reset_defaults(
     assert reset.json()["selected"] == []
     assert len(reset.json()["resolved"]) == 4
     assert len(client.get("/api/dashboard/overview", params=Q2).json()["kpis"]) == 4
+
+
+def test_source_coverage_is_not_shortened_by_a_brands_last_transaction(
+    client: TestClient,
+) -> None:
+    login(client, "U05")
+    options = client.get("/api/dashboard/options").json()
+    assert options["min_date"] == "2025-01-01"
+    assert options["max_date"] == "2026-06-30"

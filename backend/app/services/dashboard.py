@@ -24,6 +24,11 @@ from app.schemas.dashboard import (
 )
 from app.services.kpis import build_kpi_cards, get_preferences
 
+# Reporting coverage of the supplied, fixed case dataset (data/dataset/DATA.md).
+# A brand without a transaction on the final day still has a complete Q2.
+DATASET_START_DATE = date(2025, 1, 1)
+DATASET_END_DATE = date(2026, 6, 30)
+
 
 def money(value: Decimal | int | None) -> str:
     return f"{Decimal(value or 0):.2f}"
@@ -143,8 +148,8 @@ def get_options(
         products=products,
         stores=stores,
         regions=sorted({store.region for store in stores}),
-        min_date=min_date,
-        max_date=max_date,
+        min_date=min(min_date, DATASET_START_DATE) if min_date else None,
+        max_date=max(max_date, DATASET_END_DATE) if max_date else None,
     )
 
 

@@ -315,7 +315,7 @@ def blocks_for_result(
             blocks.append(sales_table(result, limit))
         visual = visual or from_sales_data(result, "table")
     elif isinstance(result, ComparisonResult):
-        if result.dimension != "period" and result.rank_by == "revenue":
+        if result.dimension != "period":
             sales = SalesDataResult(
                 start_date=result.start_date,
                 end_date=result.end_date,
