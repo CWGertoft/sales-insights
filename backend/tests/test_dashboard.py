@@ -55,7 +55,7 @@ def client(database):
         yield test_client
 
 
-def login(client: TestClient, user_id: str) -> None:
+def login(client: TestClient, user_id: str) -> dict[str, object]:
     with (DATA_DIR / "users.csv").open(encoding="utf-8-sig", newline="") as source:
         email = next(
             row["email"] for row in csv.DictReader(source) if row["user_id"] == user_id
@@ -66,6 +66,7 @@ def login(client: TestClient, user_id: str) -> None:
         headers={"Origin": "http://localhost:5173"},
     )
     assert response.status_code == 200
+    return response.json()
 
 
 def source_rows(brand_ids: set[str], start: date, end: date):
@@ -292,3 +293,108 @@ def test_selected_filters_keep_all_aggregates_consistent(client: TestClient) -> 
     assert sum(Decimal(entry["revenue_sek"]) for entry in body["stores"]) == revenue(
         expected
     )
+
+
+def test_kpi_preferences_default_fill_persistence_and_user_isolation(
+    client: TestClient,
+) -> None:
+    account = login(client, "U01")
+    preferences = client.get("/api/dashboard/kpi-preferences")
+    assert preferences.status_code == 200
+    assert len(preferences.json()["available"]) >= 4
+    assert preferences.json()["selected"] == []
+    assert preferences.json()["resolved"] == [
+        "total_revenue",
+        "revenue_growth",
+        "units_sold",
+        "active_stores",
+    ]
+
+    saved = client.put(
+        "/api/dashboard/kpi-preferences",
+        json={"kpi_ids": ["top_product", "order_lines"]},
+        headers={
+            "Origin": "http://localhost:5173",
+            "X-CSRF-Token": account["csrf_token"],
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["selected"] == ["top_product", "order_lines"]
+    assert saved.json()["resolved"] == [
+        "top_product",
+        "order_lines",
+        "total_revenue",
+        "revenue_growth",
+    ]
+    overview = client.get("/api/dashboard/overview", params=Q2)
+    assert [card["kpi_id"] for card in overview.json()["kpis"]] == saved.json()[
+        "resolved"
+    ]
+    assert (
+        overview.json()["kpis"][0]["value"]
+        == overview.json()["top_products"][0]["product_name"]
+    )
+
+    # A fresh session for the same user restores persisted selections.
+    login(client, "U01")
+    assert client.get("/api/dashboard/kpi-preferences").json()["selected"] == [
+        "top_product",
+        "order_lines",
+    ]
+
+    # Another authenticated user gets independent defaults and cannot name a
+    # target user.
+    other = login(client, "U02")
+    assert client.get("/api/dashboard/kpi-preferences").json()["selected"] == []
+    rejected = client.put(
+        "/api/dashboard/kpi-preferences",
+        json={"kpi_ids": ["total_revenue"], "user_id": "U01"},
+        headers={
+            "Origin": "http://localhost:5173",
+            "X-CSRF-Token": other["csrf_token"],
+        },
+    )
+    assert rejected.status_code == 422
+    login(client, "U01")
+    assert client.get("/api/dashboard/kpi-preferences").json()["selected"] == [
+        "top_product",
+        "order_lines",
+    ]
+
+
+def test_kpi_preferences_reject_invalid_input_and_reset_defaults(
+    client: TestClient,
+) -> None:
+    account = login(client, "U01")
+    headers = {
+        "Origin": "http://localhost:5173",
+        "X-CSRF-Token": account["csrf_token"],
+    }
+    for kpi_ids in (
+        ["total_revenue", "total_revenue"],
+        ["not_supported"],
+        [
+            "total_revenue",
+            "revenue_growth",
+            "units_sold",
+            "active_stores",
+            "order_lines",
+        ],
+    ):
+        response = client.put(
+            "/api/dashboard/kpi-preferences",
+            json={"kpi_ids": kpi_ids},
+            headers=headers,
+        )
+        assert response.status_code == 422
+
+    no_csrf = client.delete(
+        "/api/dashboard/kpi-preferences",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert no_csrf.status_code == 403
+    reset = client.delete("/api/dashboard/kpi-preferences", headers=headers)
+    assert reset.status_code == 200
+    assert reset.json()["selected"] == []
+    assert len(reset.json()["resolved"]) == 4
+    assert len(client.get("/api/dashboard/overview", params=Q2).json()["kpis"]) == 4

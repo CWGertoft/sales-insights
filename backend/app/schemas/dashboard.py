@@ -1,6 +1,7 @@
 """Typed contracts for the authenticated dashboard."""
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -64,6 +65,42 @@ class Metrics(BaseModel):
     transaction_count: int
 
 
+KpiFormat = Literal["currency", "percent", "number", "text"]
+
+
+class KpiDefinition(BaseModel):
+    kpi_id: str
+    label: str
+    description: str
+    format: KpiFormat
+
+
+class KpiCard(BaseModel):
+    kpi_id: str
+    label: str
+    format: KpiFormat
+    value: str | int | None
+    detail: str
+
+
+class KpiPreferencesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kpi_ids: list[str] = Field(max_length=4)
+
+    @model_validator(mode="after")
+    def check_unique(self) -> "KpiPreferencesUpdate":
+        if len(self.kpi_ids) != len(set(self.kpi_ids)):
+            raise ValueError("KPI identifiers must be unique")
+        return self
+
+
+class KpiPreferencesResponse(BaseModel):
+    available: list[KpiDefinition]
+    selected: list[str]
+    resolved: list[str]
+
+
 class TrendPoint(BaseModel):
     period_start: date
     revenue_sek: str
@@ -91,6 +128,7 @@ class DashboardOverview(BaseModel):
     previous_end_date: date
     trend_granularity: str
     metrics: Metrics
+    kpis: list[KpiCard] = Field(min_length=4, max_length=4)
     trend: list[TrendPoint]
     top_products: list[ProductResult]
     stores: list[StoreResult]

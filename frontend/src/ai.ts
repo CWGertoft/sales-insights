@@ -29,10 +29,28 @@ export type VisualizationData = {
   truncated: boolean
 }
 
+export type SupportingMetric = {
+  label: string
+  value: string | number
+  unit: 'SEK' | 'units' | 'percent' | 'order lines'
+  context: string | null
+}
+
+export type BusinessInsight = {
+  title: string
+  insight_type: 'growth_opportunity' | 'performance_risk' | 'sales_trend' | 'store_performance_gap' | 'product_opportunity'
+  supporting_metrics: SupportingMetric[]
+  observation: string
+  business_impact: string
+  possible_explanation: string
+  recommended_action: string
+}
+
 export type ContentBlock =
   | { type: 'text'; content: string }
   | { type: 'chart'; chart_type: 'bar' | 'line' | 'pie'; title: string; data: VisualizationData; config: { x_label: string; y_label: string; unit: 'SEK' | 'units' } }
   | { type: 'table'; title: string; columns: { key: string; label: string; format: 'text' | 'currency' | 'number' | 'percent' }[]; rows: { key: string; cells: (string | number | null)[] }[]; period: { start_date: string; end_date: string }; brands: string[]; filters: Record<string, string>; truncated: boolean }
+  | { type: 'insights'; insights: BusinessInsight[] }
 
 export type QuestionResponse = {
   status: 'answered' | 'empty' | 'unsupported'
@@ -101,6 +119,20 @@ function parseBlock(value: unknown): ContentBlock {
   if (!isRecord(value)) throw new Error('The API returned an unexpected content block.')
   const columnCount = Array.isArray(value.columns) ? value.columns.length : 0
   if (value.type === 'text' && typeof value.content === 'string') return { type: 'text', content: value.content }
+  if (value.type === 'insights' && Array.isArray(value.insights) &&
+      value.insights.length > 0 && value.insights.length <= 3 &&
+      value.insights.every((insight) => isRecord(insight) &&
+        typeof insight.title === 'string' &&
+        ['growth_opportunity', 'performance_risk', 'sales_trend', 'store_performance_gap', 'product_opportunity'].includes(String(insight.insight_type)) &&
+        Array.isArray(insight.supporting_metrics) && insight.supporting_metrics.length > 0 &&
+        insight.supporting_metrics.every((metric) => isRecord(metric) &&
+          typeof metric.label === 'string' && numeric(metric.value) &&
+          ['SEK', 'units', 'percent', 'order lines'].includes(String(metric.unit)) &&
+          (metric.context === null || metric.context === undefined || typeof metric.context === 'string')) &&
+        ['observation', 'business_impact', 'possible_explanation', 'recommended_action']
+          .every((field) => typeof insight[field] === 'string'))) {
+    return { type: 'insights', insights: value.insights as BusinessInsight[] }
+  }
   if (value.type === 'chart' && typeof value.title === 'string' &&
       ['bar', 'line', 'pie'].includes(String(value.chart_type)) && isRecord(value.config) &&
       typeof value.config.x_label === 'string' && typeof value.config.y_label === 'string' &&

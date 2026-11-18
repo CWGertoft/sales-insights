@@ -22,6 +22,7 @@ from app.schemas.dashboard import (
     StoreResult,
     TrendPoint,
 )
+from app.services.kpis import build_kpi_cards, get_preferences
 
 
 def money(value: Decimal | int | None) -> str:
@@ -386,21 +387,24 @@ def get_overview(
             for store_id in selected_store_ids
         ]
 
+    metrics = Metrics(
+        revenue_sek=money(revenue),
+        previous_revenue_sek=money(previous_revenue),
+        revenue_change_sek=money(change),
+        revenue_change_percent=change_percent,
+        units_sold=int(units),
+        active_stores=int(active_stores),
+        transaction_count=int(count),
+    )
+    selected_kpis = get_preferences(db, user_id).selected
     return DashboardOverview(
         start_date=filters.start_date,
         end_date=filters.end_date,
         previous_start_date=previous_start,
         previous_end_date=previous_end,
         trend_granularity=granularity,
-        metrics=Metrics(
-            revenue_sek=money(revenue),
-            previous_revenue_sek=money(previous_revenue),
-            revenue_change_sek=money(change),
-            revenue_change_percent=change_percent,
-            units_sold=int(units),
-            active_stores=int(active_stores),
-            transaction_count=int(count),
-        ),
+        metrics=metrics,
+        kpis=build_kpi_cards(selected_kpis, metrics, top_products, store_results),
         trend=trend,
         top_products=top_products,
         stores=store_results,

@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Numeric, String
+from sqlalchemy import JSON, CheckConstraint, Date, ForeignKey, Numeric, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -59,6 +59,15 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(255), nullable=False)
 
     brand_access: Mapped[list["UserBrandAccess"]] = relationship(back_populates="user")
+
+
+class UserDashboardPreference(Base):
+    __tablename__ = "user_dashboard_preferences"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    kpi_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
 
 
 class UserCredential(Base):

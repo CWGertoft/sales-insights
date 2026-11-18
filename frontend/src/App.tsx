@@ -2,6 +2,8 @@ import { type FormEvent, type RefObject, useCallback, useEffect, useLayoutEffect
 import { type AuthState, ApiError, getAuth, login, logout } from './auth'
 import { askQuestion, type QuestionResponse } from './ai'
 import { ChatChart, ChatTable } from './ChatVisualization'
+import { DashboardKpiSettings } from './DashboardKpiSettings'
+import { InsightCards } from './InsightCards'
 import { Dashboard } from './SalesDashboard'
 import { formatDate, formatMoney, formatNumber } from './dashboardApi'
 import { fetchHealth } from './health'
@@ -24,6 +26,43 @@ type ChatSession = {
 const historyDate = new Intl.DateTimeFormat('sv-SE', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 })
+
+const ROLE_QUESTIONS: Record<string, string[]> = {
+  product_manager: [
+    'Which products are underperforming?',
+    'What are our fastest-growing products?',
+    'How has our product mix changed?',
+  ],
+  key_account_manager: [
+    'Which stores generate the most revenue?',
+    'Which stores are growing fastest?',
+    'Which stores need attention?',
+  ],
+  brand_manager: [
+    'How are our brands performing?',
+    'Which brands contribute most to sales?',
+    'What are the main brand performance trends?',
+  ],
+  sales_manager: [
+    'How are our overall sales performing?',
+    'Which stores are performing best?',
+    'What are the biggest business opportunities?',
+  ],
+  generic: [
+    'How are our overall sales performing?',
+    'Which products generate the most revenue?',
+    'Which stores are performing best?',
+  ],
+}
+
+function roleQuestions(role: string): string[] {
+  const normalized = role.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+  if (normalized === 'produktchef' || normalized === 'product manager') return ROLE_QUESTIONS.product_manager
+  if (normalized === 'key account manager') return ROLE_QUESTIONS.key_account_manager
+  if (normalized === 'brand manager') return ROLE_QUESTIONS.brand_manager
+  if (normalized === 'forsaljningschef' || normalized === 'sales manager') return ROLE_QUESTIONS.sales_manager
+  return ROLE_QUESTIONS.generic
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
@@ -65,7 +104,9 @@ function AssistantMessage({ response }: { response: QuestionResponse }) {
       ? <p key={index}>{block.content}</p>
       : block.type === 'chart'
         ? <ChatChart key={index} block={block} />
-        : <ChatTable key={index} block={block} />)}
+        : block.type === 'table'
+          ? <ChatTable key={index} block={block} />
+          : <InsightCards key={index} insights={block.insights} />)}
     {response.summary && <dl className="answer-facts">
       <div><dt>Revenue</dt><dd>{formatMoney(response.summary.revenue_sek)}</dd></div>
       <div><dt>Units sold</dt><dd>{formatNumber(response.summary.units_sold)}</dd></div>
@@ -90,6 +131,7 @@ function App() {
   const [chatOpen, setChatOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0)
   const settingsDialog = useRef<HTMLDialogElement>(null)
   const historyDialog = useRef<HTMLDialogElement>(null)
   const profileMenu = useRef<HTMLDetailsElement>(null)
@@ -224,11 +266,9 @@ function App() {
     }
   }
 
-  async function handleQuestion(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!auth || !question.trim() || requestInFlight.current) return
+  async function submitQuestion(submitted: string) {
+    if (!auth || !submitted || requestInFlight.current) return
     requestInFlight.current = true
-    const submitted = question.trim()
     const targetChatId = activeChatId ?? ++sessionId.current
     const entry: ChatEntry = { id: ++messageId.current, role: 'user', text: submitted }
     setChatSessions((current) => activeChatId === null
@@ -258,6 +298,11 @@ function App() {
       requestInFlight.current = false
       setAsking(false)
     }
+  }
+
+  function handleQuestion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitQuestion(question.trim())
   }
 
   if (checkingAuth) return <div className="startup" role="status">Checking your session…</div>
@@ -298,6 +343,12 @@ function App() {
       <div className="dialog-heading"><h2 id="settings-title">Settings</h2><button type="button" className="drawer-close" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><CloseIcon /></button></div>
       <p className="settings-description">Your demo account details are managed by the local dataset.</p>
       <dl className="settings-facts"><div><dt>Name</dt><dd>{auth.user.full_name}</dd></div><div><dt>Email</dt><dd>{auth.user.email}</dd></div><div><dt>Company</dt><dd>{auth.user.company}</dd></div><div><dt>Role</dt><dd>{auth.user.role}</dd></div></dl>
+      <DashboardKpiSettings
+        open={settingsOpen}
+        csrfToken={auth.csrf_token}
+        onSaved={() => setDashboardRefreshKey((current) => current + 1)}
+        onSessionExpired={clearSession}
+      />
     </dialog>
     <dialog ref={historyDialog} className="history-dialog" aria-labelledby="history-title" onClose={() => setHistoryOpen(false)}>
       <div className="dialog-heading"><div><h2 id="history-title">Chat history</h2><p>From this sign-in session</p></div><button type="button" className="drawer-close" onClick={() => setHistoryOpen(false)} aria-label="Close history"><CloseIcon /></button></div>
@@ -315,12 +366,12 @@ function App() {
             {asking && <div className="chat-message chat-message--assistant" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
           </div>
           {activeChat?.error && <p role="alert" className="field-error">{activeChat.error}</p>}
-        </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p></div>}
+        </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p><div className="suggested-questions" aria-label="Suggested questions"><span>Suggested for your role</span><div>{roleQuestions(auth.user.role).map((suggestion) => <button type="button" key={suggestion} disabled={asking} onClick={() => void submitQuestion(suggestion)}>{suggestion}</button>)}</div></div></div>}
         <QuestionComposer question={question} setQuestion={setQuestion} onSubmit={handleQuestion} asking={asking} composerRef={composerRef} />
         {chatOpen && <p className="chat-note">Chart and table follow-ups can reuse the previous result. Dashboard filters do not apply to Gemini questions.</p>}
         {!chatOpen && asking && <div className="hero-loading" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
       </section>
-      <Dashboard key={auth.user.user_id} onSessionExpired={clearSession} subdued={chatOpen} />
+      <Dashboard key={auth.user.user_id} onSessionExpired={clearSession} subdued={chatOpen} refreshKey={dashboardRefreshKey} />
     </main>
   </div>
 }

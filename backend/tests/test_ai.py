@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from app.ai.insights.engine import GeneratedInsightSet, GeneratedInterpretation
 from app.db.database import get_db
 from app.db.models import Base, UserBrandAccess
 from app.main import app
@@ -1078,3 +1079,62 @@ def test_units_chart_uses_authorized_unit_totals_and_units_ranking(
         {"B01", "B02", "B03"}, date(2026, 4, 1), date(2026, 6, 30)
     )
     assert sum(values) == expected_units
+
+
+def test_authenticated_role_context_produces_structured_insight_block(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U01")
+    gemini.return_value = model_call(
+        {
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "group_by": "product",
+        },
+        name="calculate_metrics",
+    )
+    generated = GeneratedInsightSet(
+        insights=[
+            GeneratedInterpretation(
+                evidence_index=0,
+                title="Product performance needs review",
+                insight_type="product_opportunity",
+                business_impact=(
+                    "The product mix can guide where management reviews performance."
+                ),
+                possible_explanation=(
+                    "The pattern may reflect factors outside the available sales data."
+                ),
+                recommended_action=(
+                    "Review the product contribution breakdown against another period."
+                ),
+            )
+        ]
+    )
+    with patch(
+        "app.ai.insights.engine._request_interpretations", return_value=generated
+    ) as interpret:
+        response = ask(
+            client,
+            account["csrf_token"],
+            "Analyze our sales performance and identify business opportunities.",
+        )
+    assert response.status_code == 200
+    result = response.json()
+    insight_block = next(
+        block for block in result["blocks"] if block["type"] == "insights"
+    )
+    insight = insight_block["insights"][0]
+    assert set(insight) == {
+        "title",
+        "insight_type",
+        "supporting_metrics",
+        "observation",
+        "business_impact",
+        "possible_explanation",
+        "recommended_action",
+    }
+    assert result["analysis"]["current"]["revenue_sek"] in insight["observation"]
+    assert interpret.call_args.args[1].user_id == "U01"
+    assert interpret.call_args.args[1].company == "Nordic Consumer Goods AB"
+    assert interpret.call_args.args[3].role == "product_manager"
