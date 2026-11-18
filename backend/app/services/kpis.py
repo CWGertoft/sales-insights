@@ -91,10 +91,10 @@ def validate_kpi_ids(kpi_ids: Sequence[str]) -> list[str]:
 def resolve_kpi_ids(selected: Sequence[str]) -> list[str]:
     resolved = validate_kpi_ids(selected)
     for kpi_id in (*DEFAULT_KPI_IDS, *_registry_by_id().keys()):
-        if kpi_id not in resolved:
-            resolved.append(kpi_id)
         if len(resolved) == 4:
             return resolved
+        if kpi_id not in resolved:
+            resolved.append(kpi_id)
     raise HTTPException(
         status_code=500, detail="Could not resolve four supported dashboard KPIs."
     )

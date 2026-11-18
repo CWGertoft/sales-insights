@@ -623,7 +623,29 @@ def answer_question(
         )
     ):
         raise HTTPException(status_code=403, detail="Brand is not authorized")
-    if context and is_presentation_followup(body.question) and context.visual:
+    # Reuse evidence only when the question keeps its reporting scope. An
+    # explicit new entity or period needs a fresh authorized calculation.
+    scope_changed = bool(
+        context
+        and (
+            _DATE_REFERENCE.search(body.question)
+            or any(
+                mentioned and mentioned != {context.filters.get(field)}
+                for field, mentioned in (
+                    ("brand_id", mentioned_ids),
+                    ("product_id", mentioned_products),
+                    ("store_id", mentioned_stores),
+                    ("region", mentioned_regions),
+                )
+            )
+        )
+    )
+    if (
+        context
+        and not scope_changed
+        and is_presentation_followup(body.question)
+        and context.visual
+    ):
         target = requested_chart(body.question) or (
             "table" if wants_table(body.question) else None
         )
@@ -663,7 +685,7 @@ def answer_question(
             ),
             context_token=body.context_token,
         )
-    if contextual and _is_recommendation_followup(body.question):
+    if contextual and not scope_changed and _is_recommendation_followup(body.question):
         if not context.results:
             return QuestionResponse(
                 status="unsupported",

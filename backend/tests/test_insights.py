@@ -251,3 +251,24 @@ def test_provider_schema_is_compatible_and_raw_reply_is_strictly_validated() -> 
             "How are stores performing?", user("Unknown"), [store_comparison()]
         )
         assert degraded
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What should we investigate next?",
+        "What should we do?",
+        "What do we do about this?",
+        "What are the next steps?",
+    ],
+)
+def test_recommendation_followups_produce_insights_from_existing_evidence(
+    question: str,
+) -> None:
+    with patch("app.ai.insights.engine._request_interpretations") as request:
+        request.return_value = generated("The recorded result warrants further review.")
+        insights = generate_business_insights(
+            question, user("Key Account Manager"), [store_comparison()]
+        )
+    assert insights
+    request.assert_called_once()
