@@ -19,6 +19,7 @@ class RoleProfile:
     label: str
     priorities: str
     fallback_impact: str
+    fallback_action: str
 
 
 ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
@@ -30,8 +31,12 @@ ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
             "and measurable product opportunities when they answer the question."
         ),
         fallback_impact=(
-            "This finding can help a product manager decide which product results "
-            "deserve closer review while keeping the wider sales context visible."
+            "This finding helps a product manager review the requested sales result "
+            "and identify where product detail may be useful."
+        ),
+        fallback_action=(
+            "Review the verified finding and, where relevant, compare its product "
+            "mix with the preceding period."
         ),
     ),
     "key_account_manager": RoleProfile(
@@ -46,6 +51,10 @@ ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
             "This finding can guide follow-up on recorded store and sales performance; "
             "account-level impact cannot be measured with the available data."
         ),
+        fallback_action=(
+            "Review the verified sales movement with relevant store contacts and "
+            "seek account context from separate records."
+        ),
     ),
     "brand_manager": RoleProfile(
         role="brand_manager",
@@ -59,6 +68,10 @@ ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
             "This finding can help a brand manager focus brand and product review on "
             "the recorded contribution to sales performance."
         ),
+        fallback_action=(
+            "Review the verified breakdown and compare brand and product "
+            "contributions where available."
+        ),
     ),
     "sales_manager": RoleProfile(
         role="sales_manager",
@@ -70,6 +83,10 @@ ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
         fallback_impact=(
             "This finding can help a sales manager prioritize the largest verified "
             "performance movement for management attention."
+        ),
+        fallback_action=(
+            "Prioritize the largest verified revenue movement and review affected "
+            "products or stores with the sales team."
         ),
     ),
     "generic": RoleProfile(
@@ -83,19 +100,22 @@ ROLE_PROFILES: dict[BusinessRole, RoleProfile] = {
             "This finding identifies a measurable area for business review without "
             "assuming commercial effects that the dataset cannot establish."
         ),
+        fallback_action=(
+            "Review the verified breakdown and compare it with another relevant period."
+        ),
     ),
 }
 
 
-def _role_key(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value.strip().lower())
+def _role_key(value: str | None) -> str:
+    normalized = unicodedata.normalize("NFKD", (value or "").strip().lower())
     without_marks = "".join(
         character for character in normalized if not unicodedata.combining(character)
     )
     return " ".join(without_marks.split())
 
 
-def role_profile(source_role: str) -> RoleProfile:
+def role_profile(source_role: str | None) -> RoleProfile:
     normalized = _role_key(source_role)
     aliases: dict[str, BusinessRole] = {
         "produktchef": "product_manager",

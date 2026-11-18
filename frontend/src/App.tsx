@@ -21,6 +21,7 @@ type ChatSession = {
   createdAt: number
   messages: ChatEntry[]
   error: string | null
+  errorStatus: number | null
 }
 
 const historyDate = new Intl.DateTimeFormat('sv-SE', {
@@ -270,20 +271,27 @@ function App() {
     if (!auth || !submitted || requestInFlight.current) return
     requestInFlight.current = true
     const targetChatId = activeChatId ?? ++sessionId.current
+    const previousSession = chatSessions.find((session) => session.id === targetChatId)
+    const retrying = Boolean(
+      previousSession?.error &&
+      previousSession.messages.at(-1)?.role === 'user' &&
+      previousSession.messages.at(-1)?.text === submitted,
+    )
     const entry: ChatEntry = { id: ++messageId.current, role: 'user', text: submitted }
     setChatSessions((current) => activeChatId === null
-      ? [{ id: targetChatId, title: submitted.slice(0, 72), createdAt: Date.now(), messages: [entry], error: null }, ...current]
+      ? [{ id: targetChatId, title: submitted.slice(0, 72), createdAt: Date.now(), messages: [entry], error: null, errorStatus: null }, ...current]
       : current.map((session) => session.id === targetChatId
-        ? { ...session, messages: [...session.messages, entry], error: null }
+        ? { ...session, messages: retrying ? session.messages : [...session.messages, entry], error: null, errorStatus: null }
         : session))
     setActiveChatId(targetChatId)
     setQuestion('')
     setAsking(true)
     if (!chatOpen) changeChatView(true)
     try {
-      const previousContext = chatSessions.find((session) => session.id === targetChatId)
-        ?.messages.slice().reverse().find((message) => message.role === 'assistant')
-        ?.response?.context_token
+      const previousContext = previousSession?.errorStatus === 422
+        ? null
+        : previousSession?.messages.slice().reverse().find((message) => message.role === 'assistant')
+          ?.response?.context_token
       const response = await askQuestion(submitted, auth.csrf_token, previousContext)
       const reply: ChatEntry = { id: ++messageId.current, role: 'assistant', text: response.answer, response }
       setChatSessions((current) => current.map((session) => session.id === targetChatId
@@ -291,9 +299,12 @@ function App() {
         : session))
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.status === 401) clearSession()
-      else setChatSessions((current) => current.map((session) => session.id === targetChatId
-        ? { ...session, error: errorMessage(requestError) }
-        : session))
+      else {
+        setQuestion(submitted)
+        setChatSessions((current) => current.map((session) => session.id === targetChatId
+          ? { ...session, error: errorMessage(requestError), errorStatus: requestError instanceof ApiError ? requestError.status : null }
+          : session))
+      }
     } finally {
       requestInFlight.current = false
       setAsking(false)
@@ -365,7 +376,7 @@ function App() {
           </div>)}
             {asking && <div className="chat-message chat-message--assistant" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
           </div>
-          {activeChat?.error && <p role="alert" className="field-error">{activeChat.error}</p>}
+          {activeChat?.error && <div className="chat-error" role="alert"><p>{activeChat.error}</p>{activeChat.errorStatus !== 422 && activeChat.errorStatus !== 403 && <button type="button" disabled={asking} onClick={() => void submitQuestion(activeChat.messages.at(-1)?.text ?? '')}>Retry question</button>}</div>}
         </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p><div className="suggested-questions" aria-label="Suggested questions"><span>Suggested for your role</span><div>{roleQuestions(auth.user.role).map((suggestion) => <button type="button" key={suggestion} disabled={asking} onClick={() => void submitQuestion(suggestion)}>{suggestion}</button>)}</div></div></div>}
         <QuestionComposer question={question} setQuestion={setQuestion} onSubmit={handleQuestion} asking={asking} composerRef={composerRef} />
         {chatOpen && <p className="chat-note">Chart and table follow-ups can reuse the previous result. Dashboard filters do not apply to Gemini questions.</p>}

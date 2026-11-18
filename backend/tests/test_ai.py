@@ -1097,13 +1097,8 @@ def test_authenticated_role_context_produces_structured_insight_block(
         insights=[
             GeneratedInterpretation(
                 evidence_index=0,
-                title="Product performance needs review",
-                insight_type="product_opportunity",
                 business_impact=(
                     "The product mix can guide where management reviews performance."
-                ),
-                possible_explanation=(
-                    "The pattern may reflect factors outside the available sales data."
                 ),
                 recommended_action=(
                     "Review the product contribution breakdown against another period."
@@ -1138,3 +1133,324 @@ def test_authenticated_role_context_produces_structured_insight_block(
     assert interpret.call_args.args[1].user_id == "U01"
     assert interpret.call_args.args[1].company == "Nordic Consumer Goods AB"
     assert interpret.call_args.args[3].role == "product_manager"
+
+
+def test_followup_uses_verified_period_and_fetches_product_contributors(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.side_effect = [
+        model_call(
+            {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+            name="calculate_metrics",
+        ),
+        model_call(
+            {
+                "start_date": "2026-01-01",
+                "end_date": "2026-03-31",
+                "dimension": "product",
+                "rank_by": "revenue",
+            },
+            name="compare_performance",
+        ),
+    ]
+    first = ask(client, account["csrf_token"], "How did revenue change in Q2 2026?")
+    assert first.status_code == 200
+    token = first.json()["context_token"]
+    assert token
+    second = ask(
+        client,
+        account["csrf_token"],
+        "Which products contributed most to the decline?",
+        token,
+    )
+    assert second.status_code == 200
+    comparison = second.json()["analysis"]
+    assert comparison["dimension"] == "product"
+    assert comparison["rank_by"] == "decline"
+    assert comparison["start_date"] == "2026-04-01"
+    assert comparison["end_date"] == "2026-06-30"
+    prompt = gemini.call_args.kwargs["config"].system_instruction
+    assert "verified backend calculations" in prompt
+    assert first.json()["analysis"]["revenue_change_sek"] in prompt
+
+
+def test_followup_preserves_filter_and_accepts_explicit_changes(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.side_effect = [
+        model_call(
+            {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+            name="get_sales_data",
+        ),
+        model_call(
+            {"start_date": "2026-01-01", "end_date": "2026-03-31"},
+            name="calculate_metrics",
+        ),
+        model_call(
+            {"start_date": "2026-01-01", "end_date": "2026-03-31"},
+            name="get_sales_data",
+        ),
+    ]
+    first = ask(client, account["csrf_token"], "Fjällkraft sales in Q2 2026?")
+    assert first.status_code == 200
+    second = ask(
+        client,
+        account["csrf_token"],
+        "How did that change in Q1 2026?",
+        first.json()["context_token"],
+    )
+    assert second.status_code == 200
+    assert second.json()["status"] == "answered", second.json()
+    assert second.json()["analysis"]["current"]["filters"]["brand_id"] == "B01"
+    assert second.json()["analysis"]["current"]["start_date"] == "2026-01-01"
+    third = ask(
+        client,
+        account["csrf_token"],
+        "What about Polarglans in Q1 2026?",
+        second.json()["context_token"],
+    )
+    assert third.status_code == 200
+    assert third.json()["analysis"]["filters"]["brand_id"] == "B03"
+
+
+def test_recommendation_followup_reuses_results_and_authenticated_role(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+        name="calculate_metrics",
+    )
+    first = ask(client, account["csrf_token"], "Revenue in Q2 2026?")
+    assert first.status_code == 200
+    generated = GeneratedInsightSet(
+        insights=[
+            GeneratedInterpretation(
+                evidence_index=0,
+                business_impact="This result warrants a closer store review.",
+                recommended_action="Review the store breakdown and prior period.",
+            )
+        ]
+    )
+    with patch(
+        "app.ai.insights.engine._request_interpretations", return_value=generated
+    ) as interpretation:
+        with patch("app.ai.conversation.execute_tool") as execute:
+            second = ask(
+                client,
+                account["csrf_token"],
+                "What should we focus on next?",
+                first.json()["context_token"],
+            )
+            execute.assert_not_called()
+    assert second.status_code == 200
+    assert gemini.call_count == 1
+    assert second.json()["blocks"][-1]["type"] == "insights"
+    assert interpretation.call_args.args[1].user_id == "U02"
+    assert interpretation.call_args.args[3].role == "key_account_manager"
+    assert (
+        first.json()["analysis"]["current"]["revenue_sek"]
+        in (second.json()["blocks"][-1]["insights"][0]["observation"])
+    )
+
+
+def test_other_company_request_is_denied_before_and_after_followup(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30"}
+    )
+    denied = ask(client, account["csrf_token"], "Helios Home & Living sales?")
+    assert denied.status_code == 403
+    gemini.assert_not_called()
+    first = ask(client, account["csrf_token"], "Our sales in Q2 2026?")
+    assert first.status_code == 200
+    denied_followup = ask(
+        client,
+        account["csrf_token"],
+        "What about Helios Home & Living?",
+        first.json()["context_token"],
+    )
+    assert denied_followup.status_code == 403
+    assert gemini.call_count == 1
+
+
+def test_incomplete_gemini_response_is_safe_and_retryable(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U01")
+    gemini.side_effect = [
+        types.GenerateContentResponse(candidates=[]),
+        model_call({"start_date": "2026-04-01", "end_date": "2026-06-30"}),
+    ]
+    first = ask(client, account["csrf_token"], "Sales in Q2 2026?")
+    assert first.status_code == 502
+    assert (
+        first.json()["detail"]
+        == "Gemini returned an incomplete response. Please retry."
+    )
+    second = ask(client, account["csrf_token"], "Sales in Q2 2026?")
+    assert second.status_code == 200
+
+
+def test_ambiguous_previous_scope_requests_clarification(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part.from_function_call(
+                            name="get_sales_data",
+                            args={"start_date": "2026-01-01", "end_date": "2026-03-31"},
+                        ),
+                        types.Part.from_function_call(
+                            name="get_sales_data",
+                            args={"start_date": "2026-04-01", "end_date": "2026-06-30"},
+                        ),
+                    ],
+                )
+            )
+        ]
+    )
+    first = ask(client, account["csrf_token"], "Compare sales across two periods")
+    assert first.status_code == 200
+    assert len(first.json()["analyses"]) == 2
+    second = ask(
+        client,
+        account["csrf_token"],
+        "What should we do about it?",
+        first.json()["context_token"],
+    )
+    assert second.status_code == 200
+    assert second.json()["status"] == "unsupported"
+    assert "Which previous period" in second.json()["answer"]
+    assert gemini.call_count == 1
+
+
+def test_missing_context_does_not_invent_referenced_analysis(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    response = ask(client, account["csrf_token"], "What caused that decline?")
+    assert response.status_code == 200
+    assert response.json()["status"] == "unsupported"
+    assert "do not have a previous analysis" in response.json()["answer"]
+    gemini.assert_not_called()
+
+
+def test_explicit_period_allows_standalone_decline_analysis(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "dimension": "product",
+            "rank_by": "decline",
+        },
+        name="compare_performance",
+    )
+    response = ask(
+        client,
+        account["csrf_token"],
+        "Which products contributed most to the decline in Q2 2026?",
+    )
+    assert response.status_code == 200
+    assert response.json()["analysis"]["dimension"] == "product"
+
+
+def test_followup_applies_explicit_new_region(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.side_effect = [
+        model_call(
+            {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+            name="get_sales_data",
+        ),
+        model_call(
+            {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+            name="get_sales_data",
+        ),
+    ]
+    first = ask(client, account["csrf_token"], "Sales in Svealand in Q2 2026?")
+    assert first.status_code == 200
+    assert first.json()["analysis"]["filters"]["region"] == "Svealand"
+    second = ask(
+        client,
+        account["csrf_token"],
+        "What about Götaland?",
+        first.json()["context_token"],
+    )
+    assert second.status_code == 200
+    assert second.json()["analysis"]["filters"]["region"] == "Götaland"
+    assert second.json()["analysis"]["start_date"] == "2026-04-01"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Sales in May 2026?",
+        "Sales from 2026-05-01 to 2026-05-31?",
+    ],
+)
+def test_explicit_month_and_date_range_reject_wrong_period(
+    client: TestClient, gemini: MagicMock, question: str
+) -> None:
+    account = login(client, "U01")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30"}
+    )
+    response = ask(client, account["csrf_token"], question)
+    assert response.status_code == 502
+    assert "mismatched date range" in response.json()["detail"]
+
+
+def test_wrong_analytical_breakdown_is_rejected(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30", "group_by": "store"},
+        name="get_sales_data",
+    )
+    response = ask(
+        client, account["csrf_token"], "Which products sold most in Q2 2026?"
+    )
+    assert response.status_code == 502
+    assert "wrong analytical breakdown" in response.json()["detail"]
+
+
+def test_failed_interpretation_is_labeled_without_losing_verified_data(
+    client: TestClient, gemini: MagicMock
+) -> None:
+    account = login(client, "U02")
+    gemini.return_value = model_call(
+        {"start_date": "2026-04-01", "end_date": "2026-06-30"},
+        name="calculate_metrics",
+    )
+    with patch(
+        "app.ai.insights.engine._request_interpretations",
+        side_effect=ValueError("malformed provider output"),
+    ):
+        response = ask(
+            client, account["csrf_token"], "Analyze our sales performance in Q2 2026."
+        )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "answered"
+    assert result["analysis"]["current"]["revenue_sek"] in result["answer"]
+    assert any(
+        block["type"] == "text" and "interpretation is unavailable" in block["content"]
+        for block in result["blocks"]
+    )
+    assert result["blocks"][-1]["type"] == "insights"
+    assert "malformed provider output" not in str(result)

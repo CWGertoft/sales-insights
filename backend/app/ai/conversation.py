@@ -8,9 +8,15 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.context import is_presentation_followup, read_context, sign_context
+from app.ai.context import (
+    ConversationContext,
+    compact_result,
+    is_presentation_followup,
+    read_context,
+    sign_context,
+)
 from app.ai.gemini import interpret_question
-from app.ai.insights import generate_business_insights
+from app.ai.insights.engine import generate_business_insights_with_status
 from app.ai.responses import (
     as_chart_type,
     blocks_for_result,
@@ -19,7 +25,7 @@ from app.ai.responses import (
 )
 from app.ai.tools.sales import ToolCall, execute_tool
 from app.core.security import AuthContext, allowed_brands
-from app.db.models import Brand, Product, Store
+from app.db.models import Brand, Product, Store, User
 from app.schemas.ai import (
     AnalysisResult,
     AnomaliesResult,
@@ -31,8 +37,133 @@ from app.schemas.ai import (
     SalesSummary,
     SalesSummaryArguments,
 )
+from app.schemas.charts import TextBlock, VisualizationResult
 from app.schemas.insights import InsightBlock
 from app.services.dashboard import get_options
+
+_FILTER_FIELDS = ("brand_id", "product_id", "store_id", "region")
+_INTERPRETATION_FALLBACK = (
+    "Gemini interpretation is unavailable. These recommendations use verified "
+    "sales results. Ask again to retry the interpretation."
+)
+_DATE_REFERENCE = re.compile(
+    r"\b(?:Q[1-4]|20\d{2}|january|february|march|april|may|june|july|"
+    r"august|september|october|november|december|today|yesterday|last month|"
+    r"last quarter|this month|this quarter)\b",
+    re.I,
+)
+
+
+def _is_contextual_followup(question: str) -> bool:
+    return bool(
+        re.search(r"\bwhat about\b", question, re.I)
+        or re.search(
+            r"\b(it|that|those|this|these|same|previous|earlier|above)\b",
+            question,
+            re.I,
+        )
+        or re.search(
+            r"\bthe (decline|drop|increase|change|analysis|results?|findings?)\b",
+            question,
+            re.I,
+        )
+        or _is_recommendation_followup(question)
+    )
+
+
+def _is_recommendation_followup(question: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(what should|what do we do|recommend\w*|next steps?|focus on next)\b",
+            question,
+            re.I,
+        )
+    ) and not bool(re.search(r"\b(which|compare|how much|show)\b", question, re.I))
+
+
+def _inherit_scope(
+    call: ToolCall,
+    context: ConversationContext,
+    question: str,
+    mentioned_brand_ids: set[str],
+    mentioned_product_ids: set[str],
+    mentioned_store_ids: set[str],
+    mentioned_regions: set[str],
+) -> ToolCall | None:
+    if context.ambiguous_scope:
+        return None
+    updates: dict[str, object] = {}
+    if not _DATE_REFERENCE.search(question):
+        updates.update(start_date=context.start_date, end_date=context.end_date)
+    explicit = {
+        "brand_id": mentioned_brand_ids,
+        "product_id": mentioned_product_ids,
+        "store_id": mentioned_store_ids,
+        "region": mentioned_regions,
+    }
+    for field, value in context.filters.items():
+        if field not in type(call.arguments).model_fields:
+            return None  # This tool cannot preserve the previous filter.
+        if not explicit.get(field):
+            updates[field] = value
+    return ToolCall(call.name, call.arguments.model_copy(update=updates))
+
+
+def _context_from_results(
+    calls: list[ToolCall],
+    results: list[AnalysisResult | SalesSummary],
+    visual: VisualizationResult | None,
+) -> ConversationContext:
+    first = calls[0].arguments
+    scopes = [
+        (
+            call.arguments.start_date,
+            call.arguments.end_date,
+            tuple(
+                (field, getattr(call.arguments, field, None))
+                for field in _FILTER_FIELDS
+            ),
+        )
+        for call in calls
+    ]
+    return ConversationContext(
+        start_date=first.start_date,
+        end_date=first.end_date,
+        filters={
+            field: value
+            for field in _FILTER_FIELDS
+            if (value := getattr(first, field, None)) is not None
+        },
+        brands=sorted(
+            {
+                brand
+                for result in results
+                for brand in (
+                    result.current.brands
+                    if isinstance(result, MetricsResult)
+                    else result.brands
+                )
+            }
+        ),
+        results=[compact_result(result) for result in results[:2]],
+        visual=visual if visual and len(visual.points) <= 100 else None,
+        ambiguous_scope=len(set(scopes)) > 1,
+    )
+
+
+def _check_region_scope(call: ToolCall, mentioned_regions: set[str]) -> ToolCall:
+    if not mentioned_regions:
+        return call
+    if len(mentioned_regions) != 1 or "region" not in type(call.arguments).model_fields:
+        raise HTTPException(
+            status_code=502, detail="Gemini chose a tool without the requested region."
+        )
+    region = next(iter(mentioned_regions))
+    if call.arguments.region not in (None, region):
+        raise HTTPException(
+            status_code=502, detail="Gemini returned a mismatched region."
+        )
+    return ToolCall(call.name, call.arguments.model_copy(update={"region": region}))
 
 
 def mentioned_brands(question: str, db: Session) -> set[str]:
@@ -96,19 +227,94 @@ def _check_entity_scope(
     return ToolCall(call.name, arguments)
 
 
-def validate_explicit_quarter(question: str, arguments: SalesSummaryArguments) -> None:
+def validate_explicit_period(question: str, arguments: SalesSummaryArguments) -> None:
     quarters = re.findall(r"\bQ([1-4])\s+(20\d{2})\b", question, re.IGNORECASE)
-    if len(quarters) != 1:
-        return
-    quarter, year = map(int, quarters[0])
-    first_month = (quarter - 1) * 3 + 1
-    last_month = first_month + 2
-    expected_start = date(year, first_month, 1)
-    expected_end = date(year, last_month, monthrange(year, last_month)[1])
-    if arguments.start_date != expected_start or arguments.end_date != expected_end:
+    explicit: tuple[date, date] | None = None
+    if len(quarters) == 1:
+        quarter, year = map(int, quarters[0])
+        first_month = (quarter - 1) * 3 + 1
+        last_month = first_month + 2
+        explicit = (
+            date(year, first_month, 1),
+            date(year, last_month, monthrange(year, last_month)[1]),
+        )
+    elif not quarters:
+        iso_dates = re.findall(r"\b20\d{2}-\d{2}-\d{2}\b", question)
+        if len(iso_dates) == 2:
+            try:
+                explicit = (
+                    date.fromisoformat(iso_dates[0]),
+                    date.fromisoformat(iso_dates[1]),
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422, detail="Invalid date in question"
+                ) from exc
+        elif not iso_dates:
+            months = re.findall(
+                r"\b(january|february|march|april|may|june|july|august|"
+                r"september|october|november|december)\b",
+                question,
+                re.I,
+            )
+            month_year = re.findall(
+                r"\b(january|february|march|april|may|june|july|august|"
+                r"september|october|november|december)\s+(20\d{2})\b",
+                question,
+                re.I,
+            )
+            if len(months) == len(month_year) == 1:
+                month = (
+                    "january",
+                    "february",
+                    "march",
+                    "april",
+                    "may",
+                    "june",
+                    "july",
+                    "august",
+                    "september",
+                    "october",
+                    "november",
+                    "december",
+                ).index(month_year[0][0].lower()) + 1
+                year = int(month_year[0][1])
+                explicit = (
+                    date(year, month, 1),
+                    date(year, month, monthrange(year, month)[1]),
+                )
+    if explicit and (arguments.start_date, arguments.end_date) != explicit:
         raise HTTPException(
             status_code=502,
             detail="Gemini returned a mismatched date range. Please retry.",
+        )
+
+
+def validate_requested_dimensions(question: str, calls: list[ToolCall]) -> None:
+    if not re.search(r"\b(which|by)\b", question, re.I):
+        return
+    dimensions = {
+        dimension
+        for dimension in ("product", "store", "brand")
+        if re.search(rf"\b{dimension}s?\b", question, re.I)
+    }
+    if len(dimensions) != 1:
+        return
+    requested = next(iter(dimensions))
+    actual = [
+        (
+            call.arguments.dimension
+            if call.name in ("compare_performance", "detect_anomalies")
+            else getattr(call.arguments, "group_by", "none")
+        )
+        for call in calls
+    ]
+    if requested not in actual or any(
+        dimension not in (requested, "none", "period") for dimension in actual
+    ):
+        raise HTTPException(
+            status_code=502,
+            detail="Gemini selected the wrong analytical breakdown. Please retry.",
         )
 
 
@@ -129,7 +335,11 @@ def _latest_complete_quarter(max_date: date | None) -> tuple[date, date] | None:
 
 
 def _check_brand_scope(
-    call: ToolCall, mentioned_ids: set[str], authorized_ids: set[str], brand_count: int
+    call: ToolCall,
+    mentioned_ids: set[str],
+    authorized_ids: set[str],
+    brand_count: int,
+    inherited_brand_id: str | None = None,
 ) -> ToolCall | None:
     arguments = call.arguments
     if arguments.brand_id is not None and arguments.brand_id not in authorized_ids:
@@ -167,7 +377,11 @@ def _check_brand_scope(
                 status_code=502,
                 detail="Gemini returned a mismatched brand. Please retry.",
             )
-    elif arguments.brand_id is not None and brand_count > 1:
+    elif (
+        arguments.brand_id is not None
+        and brand_count > 1
+        and arguments.brand_id != inherited_brand_id
+    ):
         return None
     return ToolCall(call.name, arguments)
 
@@ -323,6 +537,14 @@ def answer_question(
         )
 
     authorized_brands = allowed_brands(db, auth.user.user_id)
+    for company in db.scalars(select(User.company).distinct()):
+        short_name = re.sub(r"\s+(?:AB|Ltd|Inc|LLC)$", "", company, flags=re.I)
+        if company != auth.user.company and re.search(
+            rf"(?<!\w){re.escape(short_name)}(?:\s+AB)?(?!\w)",
+            body.question,
+            re.I,
+        ):
+            raise HTTPException(status_code=403, detail="Company is not authorized")
     authorized_ids = {brand.brand_id for brand in authorized_brands}
     mentioned_ids = mentioned_brands(body.question, db)
     if mentioned_ids - authorized_ids:
@@ -336,6 +558,9 @@ def answer_question(
     )
     mentioned_stores = _mentioned_catalog(
         body.question, [(item.store_id, item.store_name) for item in stores]
+    )
+    mentioned_regions = _mentioned_catalog(
+        body.question, [(region, region) for region in options.regions]
     )
     allowed_products = {item.product_id for item in options.products}
     allowed_stores = {item.store_id for item in options.stores}
@@ -353,6 +578,7 @@ def answer_question(
         for item in options.stores
         if item.store_id in mentioned_stores
     )
+    catalog_matches.extend(f"region: {region}" for region in sorted(mentioned_regions))
     catalog_hints = ", ".join(catalog_matches)
 
     context = (
@@ -360,25 +586,54 @@ def answer_question(
         if body.context_token
         else None
     )
+    if (
+        not context
+        and not _DATE_REFERENCE.search(body.question)
+        and re.search(
+            r"\b(it|that|those|same|previous|earlier|above|what about)\b|"
+            r"\bthe (decline|results?|analysis|findings?)\b",
+            body.question,
+            re.I,
+        )
+    ):
+        return QuestionResponse(
+            status="unsupported",
+            answer=(
+                "I do not have a previous analysis for that reference. "
+                "Please name the period and sales scope."
+            ),
+        )
     if context and (
         set(context.brands) - {brand.brand_name for brand in authorized_brands}
         or (
             context.filters.get("brand_id") is not None
             and context.filters["brand_id"] not in authorized_ids
         )
+        or (
+            context.filters.get("product_id") is not None
+            and context.filters["product_id"] not in allowed_products
+        )
+        or (
+            context.filters.get("store_id") is not None
+            and context.filters["store_id"] not in allowed_stores
+        )
+        or (
+            context.filters.get("region") is not None
+            and context.filters["region"] not in options.regions
+        )
     ):
         raise HTTPException(status_code=403, detail="Brand is not authorized")
-    if context and is_presentation_followup(body.question):
+    if context and is_presentation_followup(body.question) and context.visual:
         target = requested_chart(body.question) or (
             "table" if wants_table(body.question) else None
         )
         if (
             target == "bar"
-            and context.group_by in ("day", "month")
+            and context.visual.group_by in ("day", "month")
             and not re.search(r"\bbar\b", body.question, re.I)
         ):
             target = "line"
-        reused = as_chart_type(context, target) if target else None
+        reused = as_chart_type(context.visual, target) if target else None
         if reused:
             answer = (
                 f"{('Revenue' if reused.metric == 'revenue_sek' else 'Units sold')} "
@@ -393,16 +648,60 @@ def answer_question(
                 analyses=[reused],
                 blocks=blocks,
                 context_token=sign_context(
-                    reused, auth.session.token_hash, authorized_ids
+                    context.model_copy(update={"visual": reused}),
+                    auth.session.token_hash,
+                    authorized_ids,
                 ),
             )
+
+    contextual = bool(context and _is_contextual_followup(body.question))
+    if contextual and context.ambiguous_scope:
+        return QuestionResponse(
+            status="unsupported",
+            answer=(
+                "Which previous period and filters do you mean? Please specify them."
+            ),
+            context_token=body.context_token,
+        )
+    if contextual and _is_recommendation_followup(body.question):
+        if not context.results:
+            return QuestionResponse(
+                status="unsupported",
+                answer=(
+                    "Please run a sales analysis first so recommendations "
+                    "have evidence."
+                ),
+            )
+        insights, degraded = generate_business_insights_with_status(
+            body.question, auth.user, context.results
+        )
+        if not insights:
+            return QuestionResponse(
+                status="empty",
+                answer=(
+                    "The previous analysis has insufficient recorded sales "
+                    "for a supported recommendation."
+                ),
+                context_token=body.context_token,
+            )
+        return QuestionResponse(
+            status="answered",
+            answer="Based on the previous verified sales analysis:",
+            blocks=[
+                TextBlock(content="Based on the previous verified sales analysis:"),
+                *([TextBlock(content=_INTERPRETATION_FALLBACK)] if degraded else []),
+                InsightBlock(insights=insights),
+            ],
+            context_token=body.context_token,
+        )
 
     calls = interpret_question(
         body.question,
         authorized_brands,
         catalog_hints,
         _latest_complete_quarter(options.max_date),
-        (context.start_date, context.end_date) if context else None,
+        (context.start_date, context.end_date) if contextual else None,
+        context if contextual else None,
     )
     if not calls:
         return QuestionResponse(
@@ -412,6 +711,7 @@ def answer_question(
                 "supported metric or comparison."
             ),
         )
+    validate_requested_dimensions(body.question, calls)
     answers = []
     analyses = []
     summary = None
@@ -419,10 +719,36 @@ def answer_question(
     blocks = []
     latest_visual = None
     insight_results: list[AnalysisResult | SalesSummary] = []
+    executed_calls: list[ToolCall] = []
+    seen_calls: set[tuple[str, str]] = set()
     for original_call in calls:
-        validate_explicit_quarter(body.question, original_call.arguments)
+        if contextual:
+            inherited = _inherit_scope(
+                original_call,
+                context,
+                body.question,
+                mentioned_ids,
+                mentioned_products,
+                mentioned_stores,
+                mentioned_regions,
+            )
+            if inherited is None:
+                return QuestionResponse(
+                    status="unsupported",
+                    answer=(
+                        "I cannot safely apply the previous filters to this analysis. "
+                        "Please restate the period and filters."
+                    ),
+                    context_token=body.context_token,
+                )
+            original_call = inherited
+        validate_explicit_period(body.question, original_call.arguments)
         call = _check_brand_scope(
-            original_call, mentioned_ids, authorized_ids, len(authorized_brands)
+            original_call,
+            mentioned_ids,
+            authorized_ids,
+            len(authorized_brands),
+            context.filters.get("brand_id") if contextual else None,
         )
         if call is None:
             return QuestionResponse(
@@ -431,6 +757,7 @@ def answer_question(
             )
         call = _check_entity_scope(call, "product", mentioned_products)
         call = _check_entity_scope(call, "store", mentioned_stores)
+        call = _check_region_scope(call, mentioned_regions)
         if call.name == "compare_performance":
             rank_by = None
             if re.search(
@@ -447,7 +774,12 @@ def answer_question(
                 call = ToolCall(
                     call.name, call.arguments.model_copy(update={"rank_by": rank_by})
                 )
+        identity = (call.name, call.arguments.model_dump_json())
+        if identity in seen_calls:
+            continue
+        seen_calls.add(identity)
         result = execute_tool(db, auth.user.user_id, call)
+        executed_calls.append(call)
         insight_results.append(result)
         if isinstance(result, SalesSummary):
             summary = result
@@ -473,8 +805,12 @@ def answer_question(
         blocks.extend(result_blocks)
         if visual is not None:
             latest_visual = visual
-    insights = generate_business_insights(body.question, auth.user, insight_results)
+    insights, degraded = generate_business_insights_with_status(
+        body.question, auth.user, insight_results
+    )
     if insights:
+        if degraded:
+            blocks.append(TextBlock(content=_INTERPRETATION_FALLBACK))
         blocks.append(InsightBlock(insights=insights))
     return QuestionResponse(
         status="empty" if all(empty_results) else "answered",
@@ -484,8 +820,8 @@ def answer_question(
         analyses=analyses,
         blocks=blocks,
         context_token=sign_context(
-            latest_visual, auth.session.token_hash, authorized_ids
-        )
-        if latest_visual
-        else None,
+            _context_from_results(executed_calls, insight_results, latest_visual),
+            auth.session.token_hash,
+            authorized_ids,
+        ),
     )
