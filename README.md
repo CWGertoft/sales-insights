@@ -58,7 +58,6 @@ Leverantörer behöver följa försäljningen över tid, hitta starka och svaga 
 | `prepare_visualization` | Förbereder verifierade försäljningsdata som tabeller eller stapel-, linje- och cirkeldiagram för lättare jämförelser.         | Visa försäljningstrenden som ett linjediagram.                    |
 
 Datasetets rapportperiod är januari 2025–juni 2026. Prova att fråga om Fjällkrafts försäljning under andra kvartalet 2026 och be sedan om en produktjämförelse eller ett diagram. Chattar sparas i webbläsarens minne och försvinner vid omladdning eller utloggning.
-Tillfälliga Gemini-fel får ett begränsat antal återförsök och tydliga felbesked. Om en AI-tolkning misslyckas kan verifierade resultat visas med en märkt reservtolkning, så att användaren kan granska siffrorna även när AI-tolkningen saknas.
 
 ## Teknik och arkitektur
 
@@ -86,7 +85,17 @@ Webbläsare → Frontend (React + Vite) → Backend (FastAPI) → PostgreSQL
 
 **Containerbaserad körning:** Docker Compose ger granskare samma tjänster och initieringssteg. Inställningarna är för lokal demo över HTTP; offentliga lösenord och avsaknad av inloggningsbegränsning gör lösningen olämplig för publik drift.
 
-**Verifiering:** testerna täcker autentisering, användarisolering, varumärkesåtkomst, beräkningar och AI-felhantering utan riktiga Gemini-anrop. Kör från projektets rot i den separata testmiljön med egen databas och egna portar:
+### AI-integration och felhantering
+
+Google Gen AI SDK valdes för att koppla Geminis språkförståelse till de fördefinierade analysverktygen genom funktionsanrop. Gemini föreslår anrop som backend validerar och kör, utan direkt åtkomst till PostgreSQL. Kunden kan därmed fråga i naturligt språk medan beräkningarna görs kontrollerbart i backend.
+
+Primärmodellen är som standard `gemini-3.1-flash-lite`; `GEMINI_PRIMARY_MODEL` har företräde framför `GEMINI_MODEL`. Vid tjänstefel 502, 503 eller 504 samt timeout och tillfälliga nätverksfel görs högst ett återförsök med primärmodellen. Därefter kan ett försök göras med en annan modell via `GEMINI_FALLBACK_MODEL`, inom en begränsad tidsram. Reservmodellen är valfri och tom i exempelfilen. Modellbytet använder samma Gemini-API och API-nyckel, inte en separat leverantör eller oberoende API. Det kan öka tillgängligheten vid modellfel. Kvotfel, konfigurationsfel och ogiltiga modellsvar utlöser inte modellbyte.
+
+Om analysdata redan har beräknats men AI-tolkningen misslyckas används i stället en deterministisk reservtolkning: fördefinierade formuleringar kopplas till verifierade observationer och mätvärden och märks tydligt. Det kräver inget lyckat AI-svar för tolkningen och bevarar tillgången till beräknade fakta. Om verktygsvalet misslyckas visas ett fel utan påhittade analysresultat; dashboardens vanliga analyser fungerar oberoende av Gemini. Återförsök, modellbyte och reservtolkning är alltså tre skilda mekanismer.
+
+## Verifiering
+
+Testerna täcker autentisering, användarisolering, varumärkesåtkomst, beräkningar och AI-felhantering utan riktiga Gemini-anrop. Kör från projektets rot i den separata testmiljön med egen databas och egna portar:
 
 ```sh
 verify() { docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml "$@"; }
