@@ -476,6 +476,8 @@ Users can ask:
 
 ### Milestone 5B.4 — Dashboard Integration, Follow-ups & Validation
 
+> Historical draft: the approved 5B.4 task brief, “AI Conversation Intelligence, Reliability & Final Integration,” supersedes this section for implementation and acceptance. Dashboard-filter inheritance, generated follow-up suggestions, and copy/export controls below were not requested in that brief and remain deferred. See the 5B.4 section of the README for the implemented scope and verification.
+
 **Goal:** Integrate AI insights with the existing dashboard experience and ensure reliable end-to-end behavior.
 
 #### Implementation
@@ -624,4 +626,4 @@ For **each** milestone:
 
 **Final review priority:** Correctness and authorization first; reproducible startup second; UX polish third.
 
-**Current status:** Milestone 4 is complete, live-tested, and approved by the repository owner. The dashboard portion of Milestone 5A is implemented and locally verified, pending owner review; its remaining delivery items remain open. Milestone 5B.1 backend tools are implemented and verified. Milestone 5B.2 rich responses are implemented and verified through live Gemini API calls, independent PostgreSQL totals, frontend tests, and responsive browser previews; two-series period lines and advanced insight cards remain open as documented limitations. Milestones 5B.3 and 5B.4 remain open.
+**Current status (2026-11-18):** The 5B.3 implementation is merged into `main`. The approved 5B.4 conversation-intelligence brief is implemented on `feature/5b4-conversation-reliability` and verified with automated tests, PostgreSQL checks, live Gemini questions and follow-ups, company-isolation checks, and a responsive browser review. Owner review remains the final delivery step. The older dashboard-context and copy/export backlog above remains deferred.

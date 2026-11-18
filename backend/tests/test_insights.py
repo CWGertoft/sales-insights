@@ -1,14 +1,17 @@
 """Focused tests for role-aware interpretation of verified analytics."""
 
+import json
 from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
 from app.ai.insights.engine import (
+    GeminiInsightSet,
     GeneratedInsightSet,
     GeneratedInterpretation,
     generate_business_insights,
+    generate_business_insights_with_status,
 )
 from app.ai.insights.roles import role_profile
 from app.db.models import User
@@ -59,12 +62,7 @@ def generated(impact: str) -> GeneratedInsightSet:
         insights=[
             GeneratedInterpretation(
                 evidence_index=0,
-                title="Leading store performance",
-                insight_type="store_performance_gap",
                 business_impact=impact,
-                possible_explanation=(
-                    "The pattern may reflect factors not represented in the sales data."
-                ),
                 recommended_action=(
                     "Compare the store breakdown with another period and review "
                     "the mix."
@@ -82,9 +80,10 @@ def generated(impact: str) -> GeneratedInsightSet:
         ("Brand Manager", "brand_manager"),
         ("Försäljningschef", "sales_manager"),
         ("Unknown", "generic"),
+        (None, "generic"),
     ],
 )
-def test_source_roles_are_normalized(source_role: str, normalized: str) -> None:
+def test_source_roles_are_normalized(source_role: str | None, normalized: str) -> None:
     assert role_profile(source_role).role == normalized
 
 
@@ -148,3 +147,107 @@ def test_roles_change_interpretation_but_never_verified_observation() -> None:
 def test_generated_interpretation_cannot_introduce_numbers(impact: str) -> None:
     with pytest.raises(ValidationError):
         generated(impact)
+
+
+def test_period_word_is_not_treated_as_an_invented_number() -> None:
+    assert generated("Review this recorded movement in the next quarter.").insights
+
+
+@pytest.mark.parametrize(
+    "impact",
+    [
+        "The decline was caused by weaker demand in this market.",
+        "The change proves that inventory has constrained sales.",
+        "The result was due to a new pricing strategy.",
+    ],
+)
+def test_generated_interpretation_rejects_unsupported_causes(impact: str) -> None:
+    with pytest.raises(ValidationError):
+        generated(impact)
+
+
+def test_generated_impact_cannot_turn_revenue_change_into_volume_change() -> None:
+    with pytest.raises(ValidationError):
+        generated("Sales volume contracted across the recorded stores.")
+
+
+def test_insight_title_and_type_come_from_verified_evidence() -> None:
+    analysis = store_comparison()
+    hallucinated = GeneratedInsightSet(
+        insights=[
+            GeneratedInterpretation(
+                evidence_index=0,
+                business_impact="This store result deserves closer review.",
+                recommended_action="Compare the store breakdown with the prior period.",
+            )
+        ]
+    )
+    with patch(
+        "app.ai.insights.engine._request_interpretations", return_value=hallucinated
+    ):
+        insight = generate_business_insights(
+            "How are stores performing?", user("Unknown"), [analysis]
+        )[0]
+    assert insight.title == "Leading store performance"
+    assert insight.insight_type == "store_performance_gap"
+
+
+def test_invalid_interpretation_uses_explicit_verified_fallback() -> None:
+    analysis = store_comparison()
+    with patch(
+        "app.ai.insights.engine._request_interpretations",
+        side_effect=ValueError("invalid provider payload"),
+    ):
+        insights, degraded = generate_business_insights_with_status(
+            "How are stores performing?", user("Unknown"), [analysis]
+        )
+    assert degraded
+    assert len(insights) == 1
+    assert insights[0].observation.startswith("Nord Store")
+    assert "invalid provider payload" not in insights[0].business_impact
+
+
+def test_fallback_actions_remain_role_relevant() -> None:
+    analysis = store_comparison()
+    with patch(
+        "app.ai.insights.engine._request_interpretations",
+        side_effect=ValueError("provider unavailable"),
+    ):
+        product, _ = generate_business_insights_with_status(
+            "How are stores performing?", user("Produktchef"), [analysis]
+        )
+        account, _ = generate_business_insights_with_status(
+            "How are stores performing?", user("Key Account Manager"), [analysis]
+        )
+    assert product[0].observation == account[0].observation
+    assert product[0].recommended_action != account[0].recommended_action
+
+
+def test_provider_schema_is_compatible_and_raw_reply_is_strictly_validated() -> None:
+    payload = {
+        "insights": [
+            {
+                "evidence_index": 0,
+                "business_impact": "This store result deserves closer review.",
+                "recommended_action": "Compare store results with the prior period.",
+            }
+        ]
+    }
+    assert "additionalProperties" not in json.dumps(
+        GeminiInsightSet.model_json_schema()
+    )
+    with patch("app.ai.insights.engine.genai.Client") as factory:
+        generate = factory.return_value.__enter__.return_value.models.generate_content
+        generate.return_value.text = json.dumps(payload)
+        insights, degraded = generate_business_insights_with_status(
+            "How are stores performing?", user("Unknown"), [store_comparison()]
+        )
+        assert generate.call_args.kwargs["config"].response_schema is GeminiInsightSet
+        assert not degraded
+        assert insights[0].title == "Leading store performance"
+        payload["insights"][0]["business_impact"] = "Revenue grew by 25 percent."
+        generate.return_value.text = json.dumps(payload)
+        _, degraded = generate_business_insights_with_status(
+            "How are stores performing?", user("Unknown"), [store_comparison()]
+        )
+        assert degraded

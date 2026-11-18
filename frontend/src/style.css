@@ -188,7 +188,11 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 .new-chat svg { display: block; }
 .new-chat:hover { background: #eae6e2; }
 .chat-messages { display: flex; flex: 1; flex-direction: column; gap: 25px; min-height: 0; margin: 28px 0 20px; padding: 0 5px; overflow-y: auto; }
-.chat-message { max-width: 86%; font-size: 15px; line-height: 1.6; }
+.chat-message { max-width: 86%; min-width: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.6; }
+.chat-error { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: #a23928; font-size: 13px; }
+.chat-error p { margin: 0; }
+.chat-error button { border: 1px solid currentColor; border-radius: 8px; padding: 6px 10px; color: inherit; background: transparent; cursor: pointer; }
+.chat-error button:disabled { opacity: .5; cursor: default; }
 .chat-message--user { align-self: flex-end; padding: 13px 19px; border-radius: 18px 18px 4px 18px; background: #eae6e2; }
 .chat-message--user p { margin: 0; }
 .chat-message--assistant { align-self: flex-start; width: min(100%, 750px); }

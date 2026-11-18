@@ -26,6 +26,10 @@ from app.schemas.charts import VisualizationResult
 from app.schemas.insights import BusinessInsight, InsightType, SupportingMetric
 
 logger = logging.getLogger("uvicorn.error")
+_SAFE_EXPLANATION = (
+    "Hypothesis only: factors outside the recorded sales dimensions may have "
+    "contributed. The available sales data cannot establish the underlying cause."
+)
 
 
 @dataclass(frozen=True)
@@ -42,16 +46,11 @@ class GeneratedInterpretation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     evidence_index: int = Field(ge=0)
-    title: str = Field(min_length=3, max_length=120)
-    insight_type: InsightType
     business_impact: str = Field(min_length=10, max_length=600)
-    possible_explanation: str = Field(min_length=10, max_length=600)
     recommended_action: str = Field(min_length=10, max_length=600)
 
     @field_validator(
-        "title",
         "business_impact",
-        "possible_explanation",
         "recommended_action",
     )
     @classmethod
@@ -61,17 +60,43 @@ class GeneratedInterpretation(BaseModel):
         number_words = (
             r"\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|"
             r"eleven|twelve|hundred|thousand|million|percent|percentage|"
-            r"double|triple|half|quarter)\b"
+            r"double|triple|half)\b"
         )
         if re.search(r"\d", value) or re.search(number_words, value, re.I):
             raise ValueError("generated interpretation must not add numbers")
+        if re.search(
+            r"\b(caused by|due to|resulted from|driven by|proves?|because of|"
+            r"demand|competition|inventory|stock levels?|pricing|profit|margin)\b",
+            value,
+            re.I,
+        ):
+            raise ValueError("generated interpretation asserts an unsupported cause")
         return value.strip()
+
+    @field_validator("business_impact")
+    @classmethod
+    def reject_unmeasured_impact(cls, value: str) -> str:
+        if re.search(r"\b(volume|market share|customer count)\b", value, re.I):
+            raise ValueError("generated impact asserts an unmeasured metric")
+        return value
 
 
 class GeneratedInsightSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     insights: list[GeneratedInterpretation] = Field(min_length=1, max_length=3)
+
+
+class GeminiInterpretation(BaseModel):
+    """Provider-compatible shape; strict validation happens on the raw JSON."""
+
+    evidence_index: int
+    business_impact: str
+    recommended_action: str
+
+
+class GeminiInsightSet(BaseModel):
+    insights: list[GeminiInterpretation]
 
 
 def wants_insights(question: str) -> bool:
@@ -344,17 +369,8 @@ def _fallback_interpretations(
         insights=[
             GeneratedInterpretation(
                 evidence_index=index,
-                title=item.default_title,
-                insight_type=item.default_type,
                 business_impact=profile.fallback_impact,
-                possible_explanation=(
-                    "Factors outside the recorded dimensions may have contributed to "
-                    "the measured pattern."
-                ),
-                recommended_action=(
-                    "Review the contributing product, brand, store, or period in the "
-                    "verified breakdown and compare it with another relevant period."
-                ),
+                recommended_action=profile.fallback_action,
             )
             for index, item in enumerate(evidence[:2])
         ]
@@ -399,9 +415,11 @@ def _request_interpretations(
         "recalculate, or add metrics. Do not put any digits or numerical statements "
         "in generated fields; the backend attaches verified observations and metrics. "
         "Business impact must avoid unsupported financial or commercial assumptions. "
-        "Possible explanation must be explicitly hypothetical and must say when the "
-        "sales data cannot establish cause. Do not infer demand, competition, stock, "
-        "profitability, pricing strategy, or customer behavior. Recommended actions "
+        "Never describe revenue change as sales volume, unit volume, market share, "
+        "or customer change. "
+        "The backend supplies the cautious explanation, so do not generate an "
+        "explanation field. Do not infer demand, competition, stock, profitability, "
+        "pricing strategy, or customer behavior. Recommended actions "
         "must be practical and tied to the evidence, including additional analysis "
         "when needed. Return at most three non-repetitive insights."
     )
@@ -418,13 +436,13 @@ def _request_interpretations(
             config=types.GenerateContentConfig(
                 system_instruction=instruction,
                 response_mime_type="application/json",
-                response_schema=GeneratedInsightSet,
+                response_schema=GeminiInsightSet,
                 temperature=0.2,
                 max_output_tokens=1800,
             ),
         )
-    if response.parsed is not None:
-        return GeneratedInsightSet.model_validate(response.parsed)
+    if not response.text:
+        raise ValueError("empty Gemini insight response")
     return GeneratedInsightSet.model_validate_json(response.text)
 
 
@@ -438,14 +456,10 @@ def _assemble(
             continue
         used_indexes.add(item.evidence_index)
         source = evidence[item.evidence_index]
-        explanation = (
-            f"Hypothesis only: {item.possible_explanation} "
-            "The available sales data cannot establish the underlying cause."
-        )
         insights.append(
             BusinessInsight(
-                title=item.title,
-                insight_type=item.insight_type,
+                title=source.default_title,
+                insight_type=source.default_type,
                 supporting_metrics=source.supporting_metrics,
                 observation=source.observation,
                 business_impact=" ".join(
@@ -453,30 +467,30 @@ def _assemble(
                     for part in (item.business_impact, source.impact_quantification)
                     if part
                 ),
-                possible_explanation=explanation,
+                possible_explanation=_SAFE_EXPLANATION,
                 recommended_action=item.recommended_action,
             )
         )
     return insights
 
 
-def generate_business_insights(
+def generate_business_insights_with_status(
     question: str,
     user: User,
     results: list[AnalysisResult | SalesSummary],
-) -> list[BusinessInsight]:
+) -> tuple[list[BusinessInsight], bool]:
     if not wants_insights(question):
-        return []
+        return [], False
     evidence = [item for result in results if (item := _evidence(result)) is not None]
     if not evidence:
-        return []
+        return [], False
     evidence = evidence[:3]
     profile = role_profile(user.role)
     try:
         generated = _request_interpretations(question, user, evidence, profile)
         insights = _assemble(generated, evidence)
         if insights:
-            return insights
+            return insights, False
     except (
         errors.APIError,
         httpx.RequestError,
@@ -485,4 +499,12 @@ def generate_business_insights(
         ValidationError,
     ) as exc:
         logger.warning("Gemini insight interpretation failed: %s", type(exc).__name__)
-    return _assemble(_fallback_interpretations(evidence, profile), evidence)
+    return _assemble(_fallback_interpretations(evidence, profile), evidence), True
+
+
+def generate_business_insights(
+    question: str,
+    user: User,
+    results: list[AnalysisResult | SalesSummary],
+) -> list[BusinessInsight]:
+    return generate_business_insights_with_status(question, user, results)[0]

@@ -1,4 +1,4 @@
-"""Session-bound analytical context for presentation-only follow-ups."""
+"""Small, session-bound verified results for conversational follow-ups."""
 
 import base64
 import binascii
@@ -6,13 +6,56 @@ import hashlib
 import hmac
 import re
 import secrets
+from datetime import date
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.schemas.ai import AnalysisResult, SalesSummary
 from app.schemas.charts import VisualizationResult
 
 _SIGNING_KEY = secrets.token_bytes(32)
+
+
+class ConversationContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    end_date: date
+    filters: dict[str, str] = Field(default_factory=dict)
+    brands: list[str]
+    results: list[AnalysisResult | SalesSummary] = Field(max_length=2)
+    visual: VisualizationResult | None = None
+    ambiguous_scope: bool = False
+
+
+def compact_result(
+    result: AnalysisResult | SalesSummary,
+) -> AnalysisResult | SalesSummary:
+    """Keep verified totals and a few contributors, never generated prose."""
+    if isinstance(result, SalesSummary):
+        return result
+    if result.type == "sales_data":
+        return result.model_copy(update={"rows": result.rows[:5]})
+    if result.type == "comparison":
+        return result.model_copy(update={"rows": result.rows[:5]})
+    if result.type == "metrics":
+        return result.model_copy(
+            update={
+                "current": result.current.model_copy(
+                    update={"rows": result.current.rows[:5]}
+                ),
+                "previous": result.previous.model_copy(
+                    update={"rows": result.previous.rows[:5]}
+                ),
+                "groups": result.groups[:5],
+            }
+        )
+    if result.type == "anomalies":
+        return result.model_copy(update={"flags": result.flags[:5]})
+    if result.type == "visualization":
+        return result.model_copy(update={"points": result.points[:20]})
+    return result
 
 
 def _signature(payload: bytes, session_hash: str, authorized_ids: set[str]) -> bytes:
@@ -28,11 +71,14 @@ def _signature(payload: bytes, session_hash: str, authorized_ids: set[str]) -> b
 
 
 def _decode(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    if base64.urlsafe_b64encode(decoded).rstrip(b"=").decode() != value:
+        raise ValueError("noncanonical context encoding")
+    return decoded
 
 
 def sign_context(
-    result: VisualizationResult, session_hash: str, authorized_ids: set[str]
+    result: ConversationContext, session_hash: str, authorized_ids: set[str]
 ) -> str:
     payload = result.model_dump_json().encode()
     signature = _signature(payload, session_hash, authorized_ids)
@@ -44,17 +90,21 @@ def sign_context(
 
 def read_context(
     token: str, session_hash: str, authorized_ids: set[str]
-) -> VisualizationResult:
+) -> ConversationContext:
     try:
         payload_text, signature_text = token.split(".", 1)
         payload, signature = _decode(payload_text), _decode(signature_text)
         expected = _signature(payload, session_hash, authorized_ids)
         if not hmac.compare_digest(signature, expected):
             raise ValueError("invalid context signature")
-        return VisualizationResult.model_validate_json(payload)
+        return ConversationContext.model_validate_json(payload)
     except (ValueError, ValidationError, binascii.Error) as exc:
         raise HTTPException(
-            status_code=422, detail="Invalid conversation context"
+            status_code=422,
+            detail=(
+                "Conversation context expired or is invalid. "
+                "Please restate the period and filters."
+            ),
         ) from exc
 
 
