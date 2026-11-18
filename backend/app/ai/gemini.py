@@ -2,15 +2,17 @@
 
 import json
 import logging
-import os
 from datetime import date
 
 import httpx
 from fastapi import HTTPException
-from google import genai
+
+# Preserve the existing SDK client patch point after centralizing requests.
+from google import genai as genai
 from google.genai import errors, types
 
 from app.ai.context import ConversationContext
+from app.ai.provider import GeminiNotConfigured, generate_content, retry_after_seconds
 from app.ai.tools.sales import SALES_TOOL, ToolCall, parse_calls
 from app.db.models import Brand
 
@@ -25,15 +27,6 @@ def interpret_question(
     context_period: tuple[date, date] | None = None,
     context: ConversationContext | None = None,
 ) -> list[ToolCall]:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Gemini is not configured. Add GEMINI_API_KEY to the backend "
-                ".env and restart."
-            ),
-        )
     if context_period:
         default_instruction = (
             "For a follow-up without dates, use the previous result period "
@@ -95,32 +88,37 @@ def interpret_question(
             "in this follow-up; call a tool for any additional breakdown. "
         )
     try:
-        with genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(
-                timeout=30_000,
-                retry_options=types.HttpRetryOptions(attempts=1),
-            ),
-        ) as client:
-            response = client.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-                contents=json.dumps(input_data, ensure_ascii=False),
-                config=types.GenerateContentConfig(
-                    system_instruction=instruction,
-                    tools=[SALES_TOOL],
-                    automatic_function_calling=types.AutomaticFunctionCallingConfig(
-                        disable=True
-                    ),
-                    temperature=0,
+        response = generate_content(
+            stage="tool_selection",
+            contents=json.dumps(input_data, ensure_ascii=False),
+            config=types.GenerateContentConfig(
+                system_instruction=instruction,
+                tools=[SALES_TOOL],
+                automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                    disable=True
                 ),
-            )
+                temperature=0,
+            ),
+        )
+    except GeminiNotConfigured as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Gemini is not configured. Add GEMINI_API_KEY to the backend "
+                ".env and restart."
+            ),
+        ) from exc
     except errors.APIError as exc:
         logger.warning("Gemini API request failed with status %s", exc.code)
         status = exc.code if isinstance(exc.code, int) else 502
         if status == 429:
+            retry_after = retry_after_seconds(exc)
             raise HTTPException(
                 status_code=503,
                 detail="Gemini rate limit reached. Please try again later.",
+                headers={"Retry-After": str(retry_after)}
+                if retry_after is not None
+                else None,
             ) from exc
         if status == 503:
             raise HTTPException(
