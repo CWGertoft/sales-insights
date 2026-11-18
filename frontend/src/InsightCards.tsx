@@ -1,5 +1,6 @@
 import { type BusinessInsight, type SupportingMetric } from './ai'
 import { formatMoney, formatNumber } from './dashboardApi'
+import { ResponseText } from './ResponsePresentation'
 
 const TYPE_LABELS: Record<BusinessInsight['insight_type'], string> = {
   growth_opportunity: 'Growth opportunity',
@@ -27,15 +28,17 @@ export function InsightCards({ insights }: { insights: BusinessInsight[] }) {
       <dl className="insight-metrics">
         {insight.supporting_metrics.map((metric, metricIndex) => <div key={`${metric.label}-${metricIndex}`}>
           <dt>{metric.label}</dt>
-          <dd>{metricValue(metric)}</dd>
+          <dd className={metric.label === 'Revenue change'
+            ? Number(metric.value) < 0 ? 'metric-negative' : Number(metric.value) > 0 ? 'metric-positive' : undefined
+            : undefined}>{metricValue(metric)}</dd>
           {metric.context && <small>{metric.context}</small>}
         </div>)}
       </dl>
       <div className="insight-sections">
-        <section><h3>Observation</h3><p>{insight.observation}</p></section>
-        <section><h3>Business impact</h3><p>{insight.business_impact}</p></section>
-        <section><h3>Possible explanation</h3><p>{insight.possible_explanation}</p></section>
-        <section className="insight-action"><h3>Recommended action</h3><p>{insight.recommended_action}</p></section>
+        <section><h3>Observation</h3><ResponseText content={insight.observation} /></section>
+        <section><h3>Business impact</h3><ResponseText content={insight.business_impact} /></section>
+        <section><h3>Possible explanation</h3><ResponseText content={insight.possible_explanation} /></section>
+        <section className="insight-action"><h3>Recommended action</h3><ResponseText content={insight.recommended_action} /></section>
       </div>
     </article>)}
   </section>

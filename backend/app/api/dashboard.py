@@ -15,8 +15,9 @@ from app.schemas.dashboard import (
     DashboardOverview,
     KpiPreferencesResponse,
     KpiPreferencesUpdate,
+    StoreOption,
 )
-from app.services.dashboard import get_options, get_overview
+from app.services.dashboard import get_comparison_stores, get_options, get_overview
 from app.services.kpis import get_preferences, reset_preferences, save_preferences
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -110,3 +111,30 @@ def overview(
         comparison_product_id=comparison_product_id,
         comparison_store_ids=comparison_store_id,
     )
+
+
+@router.get("/comparison-stores", response_model=list[StoreOption])
+def comparison_stores(
+    response: Response,
+    start_date: date,
+    end_date: date,
+    product_id: str = Query(min_length=1, max_length=16),
+    brand_id: str | None = Query(default=None, max_length=16),
+    region: str | None = Query(default=None, max_length=255),
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[StoreOption]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        filters = DashboardFilters(
+            start_date=start_date,
+            end_date=end_date,
+            product_id=product_id,
+            brand_id=brand_id,
+            region=region,
+        )
+    except ValidationError as error:
+        raise HTTPException(
+            status_code=422, detail="Invalid comparison filters"
+        ) from error
+    return get_comparison_stores(db, auth.user.user_id, filters)

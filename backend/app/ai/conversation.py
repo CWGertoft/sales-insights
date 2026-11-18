@@ -1,6 +1,7 @@
 """Authenticated conversation orchestration and server-owned answer formatting."""
 
 import re
+import secrets
 from calendar import monthrange
 from datetime import date, timedelta
 
@@ -15,6 +16,7 @@ from app.ai.context import (
     read_context,
     sign_context,
 )
+from app.ai.followups import suggested_followups
 from app.ai.gemini import interpret_question
 from app.ai.insights.engine import generate_business_insights_with_status
 from app.ai.responses import (
@@ -29,6 +31,7 @@ from app.db.models import Brand, Product, Store, User
 from app.schemas.ai import (
     AnalysisResult,
     AnomaliesResult,
+    AppliedScope,
     ComparisonResult,
     MetricsResult,
     QuestionRequest,
@@ -38,8 +41,10 @@ from app.schemas.ai import (
     SalesSummaryArguments,
 )
 from app.schemas.charts import TextBlock, VisualizationResult
+from app.schemas.dashboard import DashboardFilters
 from app.schemas.insights import InsightBlock
-from app.services.dashboard import get_options
+from app.services.dashboard import get_options, validate_filters
+from app.services.kpis import validate_kpi_ids
 
 _FILTER_FIELDS = ("brand_id", "product_id", "store_id", "region")
 _INTERPRETATION_FALLBACK = (
@@ -50,6 +55,11 @@ _DATE_REFERENCE = re.compile(
     r"\b(?:Q[1-4]|20\d{2}|january|february|march|april|may|june|july|"
     r"august|september|october|november|december|today|yesterday|last month|"
     r"last quarter|this month|this quarter)\b",
+    re.I,
+)
+_ALL_ENTITIES = re.compile(
+    r"\ball (?:my |our |your |the |authorized |assigned )?"
+    r"(brands|products|stores|regions)\b",
     re.I,
 )
 
@@ -89,6 +99,7 @@ def _inherit_scope(
     mentioned_product_ids: set[str],
     mentioned_store_ids: set[str],
     mentioned_regions: set[str],
+    product_changes_brand: bool,
 ) -> ToolCall | None:
     if context.ambiguous_scope:
         return None
@@ -101,11 +112,70 @@ def _inherit_scope(
         "store_id": mentioned_store_ids,
         "region": mentioned_regions,
     }
-    for field, value in context.filters.items():
+    brand_changed = bool(
+        mentioned_brand_ids and mentioned_brand_ids != {context.filters.get("brand_id")}
+    )
+    reset_dimensions = {match.lower() for match in _ALL_ENTITIES.findall(question)}
+    for field in _FILTER_FIELDS:
+        value = context.filters.get(field)
+        # A new explicit entity must not be intersected with an incompatible
+        # inherited parent. Authorization is still checked on the fresh query.
+        if (
+            (field == "product_id" and brand_changed)
+            or (
+                field == "brand_id"
+                and product_changes_brand
+                and not mentioned_brand_ids
+            )
+            or (field == "store_id" and mentioned_regions)
+            or (field == "region" and mentioned_store_ids and not mentioned_regions)
+        ):
+            value = None
+        if (
+            field.removesuffix("_id") + "s" in reset_dimensions
+            or (field == "product_id" and "brands" in reset_dimensions)
+            or (field == "store_id" and "regions" in reset_dimensions)
+        ):
+            value = None
         if field not in type(call.arguments).model_fields:
-            return None  # This tool cannot preserve the previous filter.
+            if value is not None:
+                return None  # This tool cannot preserve the previous filter.
+            continue
         if not explicit.get(field):
             updates[field] = value
+        else:
+            # Explicit question scope is enforced below, after stale model or
+            # inherited scalar filters have been removed.
+            updates[field] = None
+    if call.name == "compare_performance":
+        updates["entity_ids"] = None
+    if context.entity_ids:
+        dimension = context.entity_dimension
+        explicit_replacement = (
+            explicit.get(f"{dimension}_id")
+            or f"{dimension}s" in reset_dimensions
+            or (
+                dimension == "product"
+                and (mentioned_brand_ids or "brands" in reset_dimensions)
+            )
+        )
+        if not explicit_replacement:
+            if (
+                call.name != "compare_performance"
+                or call.arguments.dimension != dimension
+            ):
+                return None  # Existing tools cannot filter another dimension by a list.
+            updates["entity_ids"] = context.entity_ids
+    if call.name == "compare_performance" and re.search(
+        rf"\bthose {call.arguments.dimension}s\b", question, re.I
+    ):
+        visual = context.visual
+        if not visual or visual.group_by != call.arguments.dimension:
+            return None
+        identifiers = [point.key for point in visual.points if point.key != "other"]
+        if not identifiers or len(identifiers) > 10:
+            return None
+        updates["entity_ids"] = identifiers
     return ToolCall(call.name, call.arguments.model_copy(update=updates))
 
 
@@ -123,6 +193,7 @@ def _context_from_results(
                 (field, getattr(call.arguments, field, None))
                 for field in _FILTER_FIELDS
             ),
+            tuple(getattr(call.arguments, "entity_ids", None) or []),
         )
         for call in calls
     ]
@@ -148,6 +219,14 @@ def _context_from_results(
         results=[compact_result(result) for result in results[:2]],
         visual=visual if visual and len(visual.points) <= 100 else None,
         ambiguous_scope=len(set(scopes)) > 1,
+        entity_dimension=(
+            first.dimension
+            if calls[0].name == "compare_performance" and first.entity_ids
+            else None
+        ),
+        entity_ids=(
+            first.entity_ids or [] if calls[0].name == "compare_performance" else []
+        ),
     )
 
 
@@ -421,7 +500,13 @@ def _answer(result: AnalysisResult) -> str:
         )
         return (
             f"{scope}: SEK {result.revenue_sek} revenue and "
-            f"{result.units_sold} units from {period}."
+            f"{result.units_sold} units from {period}. "
+            f"Recorded order lines: {result.transaction_count}."
+            + (
+                f" Stores with recorded sales: {len(result.rows)}."
+                if result.group_by == "store"
+                else ""
+            )
             + (f" Top {result.group_by}: {detail}." if detail else "")
         )
     if isinstance(result, MetricsResult):
@@ -520,7 +605,7 @@ def _answer(result: AnalysisResult) -> str:
     )
 
 
-def answer_question(
+def _answer_question(
     body: QuestionRequest, auth: AuthContext, db: Session
 ) -> QuestionResponse:
     if re.search(
@@ -586,6 +671,36 @@ def answer_question(
         if body.context_token
         else None
     )
+    if body.kpi_context:
+        scope = body.kpi_context
+        if not secrets.compare_digest(scope.session_binding, auth.session.csrf_token):
+            raise HTTPException(
+                status_code=422,
+                detail="KPI context expired. Open Explain with AI again.",
+            )
+        validate_kpi_ids([scope.kpi_id])
+        expected_comparison = (
+            "preceding_equal_length" if scope.kpi_id == "revenue_growth" else None
+        )
+        if scope.comparison != expected_comparison:
+            raise HTTPException(
+                status_code=422, detail="Invalid KPI comparison definition"
+            )
+        filters = scope.model_dump(include={"start_date", "end_date", *_FILTER_FIELDS})
+        validate_filters(db, auth.user.user_id, DashboardFilters(**filters))
+        context = ConversationContext(
+            start_date=scope.start_date,
+            end_date=scope.end_date,
+            filters={
+                field: filters[field] for field in _FILTER_FIELDS if filters[field]
+            },
+            brands=[
+                brand.brand_name
+                for brand in authorized_brands
+                if scope.brand_id is None or scope.brand_id == brand.brand_id
+            ],
+            results=[],
+        )
     if (
         not context
         and not _DATE_REFERENCE.search(body.question)
@@ -629,6 +744,7 @@ def answer_question(
         context
         and (
             _DATE_REFERENCE.search(body.question)
+            or _ALL_ENTITIES.search(body.question)
             or any(
                 mentioned and mentioned != {context.filters.get(field)}
                 for field, mentioned in (
@@ -676,7 +792,9 @@ def answer_question(
                 ),
             )
 
-    contextual = bool(context and _is_contextual_followup(body.question))
+    contextual = bool(
+        context and (body.kpi_context or _is_contextual_followup(body.question))
+    )
     if contextual and context.ambiguous_scope:
         return QuestionResponse(
             status="unsupported",
@@ -685,7 +803,12 @@ def answer_question(
             ),
             context_token=body.context_token,
         )
-    if contextual and not scope_changed and _is_recommendation_followup(body.question):
+    if (
+        contextual
+        and not body.kpi_context
+        and not scope_changed
+        and _is_recommendation_followup(body.question)
+    ):
         if not context.results:
             return QuestionResponse(
                 status="unsupported",
@@ -753,6 +876,11 @@ def answer_question(
                 mentioned_products,
                 mentioned_stores,
                 mentioned_regions,
+                any(
+                    product.product_id in mentioned_products
+                    and product.brand_id != context.filters.get("brand_id")
+                    for product in products
+                ),
             )
             if inherited is None:
                 return QuestionResponse(
@@ -847,3 +975,35 @@ def answer_question(
             authorized_ids,
         ),
     )
+
+
+def answer_question(
+    body: QuestionRequest, auth: AuthContext, db: Session
+) -> QuestionResponse:
+    response = _answer_question(body, auth, db)
+    if response.status != "answered" or not response.context_token:
+        return response
+    authorized_ids = {brand.brand_id for brand in allowed_brands(db, auth.user.user_id)}
+    context = read_context(
+        response.context_token, auth.session.token_hash, authorized_ids
+    )
+    if context.ambiguous_scope:
+        return response
+    previous = None
+    for result in context.results:
+        if isinstance(result, MetricsResult):
+            previous = (result.previous.start_date, result.previous.end_date)
+        elif isinstance(result, (ComparisonResult, AnomaliesResult)):
+            previous = (result.previous_start_date, result.previous_end_date)
+    response.applied_scope = AppliedScope(
+        start_date=context.start_date,
+        end_date=context.end_date,
+        filters=context.filters,
+        brands=context.brands,
+        previous_start_date=previous[0] if previous else None,
+        previous_end_date=previous[1] if previous else None,
+    )
+    response.suggested_followups = suggested_followups(
+        context, body.question, auth.user.role
+    )
+    return response

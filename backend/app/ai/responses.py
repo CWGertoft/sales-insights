@@ -341,4 +341,18 @@ def blocks_for_result(
         observation = _observation(visual)
         if observation:
             blocks.append(TextBlock(content=observation))
+    if visual and not any(isinstance(block, ChartBlock) for block in blocks):
+        table = next((block for block in blocks if isinstance(block, TableBlock)), None)
+        if table:
+            # "Those products" in a table follow-up means the displayed rows,
+            # including a requested top-N limit, not hidden ranking entries.
+            shown = {row.key for row in table.rows}
+            points = [point for point in visual.points if point.key in shown]
+            visual = visual.model_copy(
+                update={
+                    "points": points,
+                    "total": str(sum(Decimal(str(point.value)) for point in points)),
+                    "truncated": visual.truncated or len(points) < len(visual.points),
+                }
+            )
     return blocks, visual

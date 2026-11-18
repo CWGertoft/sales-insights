@@ -13,13 +13,6 @@ from app.schemas.charts import (
 )
 
 
-class QuestionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    question: str = Field(min_length=3, max_length=1000)
-    context_token: str | None = Field(default=None, max_length=100_000)
-
-
 class SalesSummaryArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -47,10 +40,46 @@ class SalesSummaryArguments(BaseModel):
         return self
 
 
-class SalesDataArguments(SalesSummaryArguments):
+class AnalyticalFilters(SalesSummaryArguments):
     product_id: str | None = Field(default=None, min_length=1, max_length=16)
     store_id: str | None = Field(default=None, min_length=1, max_length=16)
     region: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class KpiExplanationContext(AnalyticalFilters):
+    kpi_id: str = Field(min_length=1, max_length=40)
+    session_binding: str = Field(
+        min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    date_inclusivity: Literal["inclusive"] = "inclusive"
+    comparison: Literal["preceding_equal_length"] | None = None
+
+
+class QuestionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=3, max_length=1000)
+    context_token: str | None = Field(default=None, max_length=100_000)
+    kpi_context: KpiExplanationContext | None = None
+
+    @model_validator(mode="after")
+    def one_context_source(self) -> "QuestionRequest":
+        if self.context_token and self.kpi_context:
+            raise ValueError("Use either KPI scope or conversation context")
+        return self
+
+
+class AppliedScope(BaseModel):
+    start_date: date
+    end_date: date
+    date_inclusivity: Literal["inclusive"] = "inclusive"
+    filters: dict[str, str]
+    brands: list[str]
+    previous_start_date: date | None = None
+    previous_end_date: date | None = None
+
+
+class SalesDataArguments(AnalyticalFilters):
     group_by: Grouping = "none"
 
 
@@ -214,3 +243,5 @@ class QuestionResponse(BaseModel):
     analyses: list[AnalysisResult] = Field(default_factory=list)
     blocks: list["ContentBlock"] = Field(default_factory=list)
     context_token: str | None = None
+    applied_scope: AppliedScope | None = None
+    suggested_followups: list[str] = Field(default_factory=list, max_length=3)

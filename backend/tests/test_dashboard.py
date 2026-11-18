@@ -255,6 +255,135 @@ def test_shared_brand_has_same_figures_for_both_authorized_users(
     assert totals[0] == totals[1]
 
 
+@pytest.mark.parametrize(
+    "user_id,brands",
+    [
+        ("U01", {"B01"}),
+        ("U02", {"B01", "B02", "B03"}),
+        ("U03", {"B05", "B06"}),
+        ("U04", {"B05", "B06", "B07"}),
+        ("U05", {"B02"}),
+    ],
+)
+def test_comparison_store_choices_match_product_period_and_authorized_sales(
+    client, user_id, brands
+):
+    login(client, user_id)
+    options = client.get("/api/dashboard/options").json()
+    product = options["products"][0]
+    for period in (Q2, {"start_date": "2026-06-30", "end_date": "2026-06-30"}):
+        params = {
+            **period,
+            "product_id": product["product_id"],
+            "brand_id": product["brand_id"],
+        }
+        response = client.get("/api/dashboard/comparison-stores", params=params)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        rows = source_rows(
+            brands,
+            date.fromisoformat(period["start_date"]),
+            date.fromisoformat(period["end_date"]),
+        )
+        expected = {
+            row["store_id"]
+            for row in rows
+            if row["product_id"] == product["product_id"]
+        }
+        assert {store["store_id"] for store in response.json()} == expected
+        assert len(response.json()) == len(expected)
+        assert response.json() == sorted(
+            response.json(), key=lambda store: (store["store_name"], store["store_id"])
+        )
+        region = options["regions"][0]
+        regional = client.get(
+            "/api/dashboard/comparison-stores", params={**params, "region": region}
+        )
+        assert regional.status_code == 200
+        assert {store["store_id"] for store in regional.json()} == {
+            store["store_id"] for store in response.json() if store["region"] == region
+        }
+
+
+def test_comparison_store_choices_require_session_and_validate_scope(client):
+    assert (
+        client.get(
+            "/api/dashboard/comparison-stores", params={**Q2, "product_id": "P001"}
+        ).status_code
+        == 401
+    )
+    login(client, "U01")
+    for invalid in (
+        {"product_id": "P098"},
+        {"product_id": "missing"},
+        {"brand_id": "B05"},
+        {"region": "missing"},
+        {"brand_id": "B02"},
+        {"product_id": ""},
+        {"start_date": "2026-07-01"},
+        {"start_date": "not-a-date"},
+    ):
+        response = client.get(
+            "/api/dashboard/comparison-stores",
+            params={**Q2, "product_id": "P001", **invalid},
+        )
+        assert response.status_code in (404, 422)
+        assert "store_name" not in response.text
+    assert client.get("/api/dashboard/comparison-stores", params=Q2).status_code == 422
+
+
+def test_comparison_store_choices_can_be_empty_without_changing_global_options(client):
+    login(client, "U02")
+    original = client.get("/api/dashboard/options").json()
+    empty = client.get(
+        "/api/dashboard/comparison-stores",
+        params={
+            "start_date": "2024-01-01",
+            "end_date": "2024-01-01",
+            "product_id": "P001",
+        },
+    )
+    assert empty.status_code == 200
+    assert empty.json() == []
+    assert client.get("/api/dashboard/options").json() == original
+
+
+def test_comparison_stores_are_independent_of_global_store_and_keep_zero_sales(client):
+    login(client, "U02")
+    options = client.get("/api/dashboard/options").json()
+    product = options["products"][0]["product_id"]
+    global_store, *compared_stores = [
+        store["store_id"] for store in options["stores"][:3]
+    ]
+    period = {"start_date": "2026-06-30", "end_date": "2026-06-30"}
+    result = client.get(
+        "/api/dashboard/overview",
+        params={
+            **period,
+            "store_id": global_store,
+            "comparison_product_id": product,
+            "comparison_store_id": compared_stores,
+        },
+    )
+    assert result.status_code == 200
+    assert {row["store_id"] for row in result.json()["comparison"]} == set(
+        compared_stores
+    )
+    rows = source_rows({"B01", "B02", "B03"}, date(2026, 6, 30), date(2026, 6, 30))
+    assert Decimal(result.json()["metrics"]["revenue_sek"]) == revenue(
+        [row for row in rows if row["store_id"] == global_store]
+    )
+    for compared in result.json()["comparison"]:
+        assert Decimal(compared["revenue_sek"]) == revenue(
+            [
+                row
+                for row in rows
+                if row["store_id"] == compared["store_id"]
+                and row["product_id"] == product
+            ]
+        )
+
+
 def test_selected_filters_keep_all_aggregates_consistent(client: TestClient) -> None:
     login(client, "U02")
     options = client.get("/api/dashboard/options", params={"brand_id": "B01"}).json()

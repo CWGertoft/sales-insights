@@ -5,17 +5,26 @@ import {
   type KpiCard,
   type DashboardOptions,
   type DashboardOverview,
+  type StoreOption,
   formatDate,
   formatMoney,
   formatNumber,
   getDashboardOptions,
   getDashboardOverview,
+  getComparisonStores,
   monthEnd,
 } from './dashboardApi'
 
 type PeriodKind = 'month' | 'quarter' | 'year' | 'custom'
 type StoreSort = 'revenue' | 'units'
 type AnalyticsTab = 'performance' | 'products' | 'distribution' | 'comparison'
+type ComparisonSelection = { ids: string[]; removedCount: number }
+
+function retainComparisonStores(selected: string[], stores: StoreOption[]): ComparisonSelection {
+  const allowedIds = new Set(stores.map((store) => store.store_id))
+  const ids = selected.filter((id) => allowedIds.has(id))
+  return { ids: ids.length === selected.length ? selected : ids, removedCount: selected.length - ids.length }
+}
 
 function kpiValue(card: KpiCard): string {
   if (card.value === null) return '—'
@@ -175,34 +184,62 @@ function StorePerformance({ overview, sort, onSort }: { overview: DashboardOverv
   </div>
 }
 
-function Comparison({ options, overview, productId, storeIds, onProductChange, onStoreToggle }: {
+export function Comparison({ options, overview, productId, storeIds, onProductChange, onStoreToggle,
+  onlyWithSales, onOnlyWithSalesChange, loadingStores, storeError, removedStoreCount, onRetryStores, validRange,
+  loadingResults, resultsError }: {
   options: DashboardOptions
   overview: DashboardOverview | null
   productId: string
   storeIds: string[]
   onProductChange: (id: string) => void
   onStoreToggle: (id: string) => void
+  onlyWithSales: boolean
+  onOnlyWithSalesChange: (value: boolean) => void
+  loadingStores: boolean
+  storeError: string | null
+  removedStoreCount: number
+  onRetryStores: () => void
+  validRange: boolean
+  loadingResults: boolean
+  resultsError: string | null
 }) {
-  const results = overview?.comparison ?? []
+  const ready = Boolean(productId && validRange && !loadingStores && !storeError)
+  const results = ready && storeIds.length >= 2 && overview?.comparison_product?.product_id === productId &&
+    overview.comparison.length === storeIds.length && overview.comparison.every((store) => storeIds.includes(store.store_id))
+    ? overview.comparison : []
   const maxRevenue = Math.max(...results.map((entry) => Number(entry.revenue_sek)), 0)
   const maxUnits = Math.max(...results.map((entry) => entry.units_sold), 0)
   return <section className="analytics-content comparison" aria-labelledby="comparison-heading">
     <div className="section-heading"><div><h2 id="comparison-heading">Product across stores</h2><p>Compare recorded revenue and units in the same period</p></div></div>
-    <p className="section-description">Choose one product and at least two stores. These store selections define the comparison, including any store selected in the main filters. Bars show recorded sales; zero does not imply demand or stock availability.</p>
+    <p className="section-description">Choose one product and at least two stores. These selections define the comparison independently of the main store filter. Bars show recorded sales; zero does not imply demand or stock availability.</p>
     <div className="comparison-controls">
       <div className="field"><label htmlFor="comparison-product">Product</label><select id="comparison-product" value={productId} onChange={(event) => onProductChange(event.target.value)}><option value="">Select a product</option>{options.products.map((product) => <option key={product.product_id} value={product.product_id}>{product.product_name} · {product.brand_name}</option>)}</select></div>
-      <fieldset className="store-picker"><legend>Stores to compare <span>({storeIds.length} selected)</span></legend><div className="store-checks">{options.stores.map((store) => <label key={store.store_id} className="check-row"><input type="checkbox" checked={storeIds.includes(store.store_id)} onChange={() => onStoreToggle(store.store_id)} /><span>{store.store_name}<small>{store.city}</small></span></label>)}</div></fieldset>
+      <fieldset className="store-picker"><legend>Stores to compare <span>({storeIds.length} selected)</span></legend>
+        <label className="comparison-sales-filter"><input type="checkbox" checked={onlyWithSales} disabled={!productId} onChange={(event) => onOnlyWithSalesChange(event.target.checked)} />Only stores with sales</label>
+        <div className="comparison-store-list">
+          {loadingStores && <p className="hint store-picker-feedback" role="status">Loading stores with sales…</p>}
+          {storeError && <p className="field-error store-picker-feedback" role="alert">{storeError} <button type="button" className="text-button" onClick={onRetryStores}>Retry stores</button></p>}
+          <div className="store-checks" aria-busy={loadingStores}>{options.stores.map((store) => <label key={store.store_id} className="check-row"><input type="checkbox" disabled={!ready} checked={storeIds.includes(store.store_id)} onChange={() => onStoreToggle(store.store_id)} /><span>{store.store_name}<small>{store.city}</small></span></label>)}</div>
+        </div>
+        {ready && options.stores.length === 0 && <p className="hint">{onlyWithSales ? 'No stores recorded sales of this product during the selected period. Turn off “Only stores with sales” to include zero-sales stores.' : 'No stores match the selected region.'}</p>}
+        {ready && onlyWithSales && options.stores.length === 1 && <p className="hint">Only one store recorded sales of this product during the selected period. Choose another period or turn off “Only stores with sales”.</p>}
+      </fieldset>
     </div>
-    {productId && storeIds.length < 2 && <p className="hint">Select at least two stores to see the comparison.</p>}
+    {ready && removedStoreCount > 0 && <p className="hint" role="status">Removed {removedStoreCount} selected {removedStoreCount === 1 ? 'store that no longer matches' : 'stores that no longer match'} the comparison filters.</p>}
+    {ready && options.stores.length >= 2 && storeIds.length < 2 && <p className="hint">Select at least two stores to see the comparison.</p>}
     {!productId && <p className="hint">Select a product to begin comparing stores.</p>}
+    {loadingResults && <p className="hint" role="status">Loading comparison…</p>}
+    {resultsError && <p className="field-error" role="alert">{resultsError}</p>}
     {results.length > 0 && <div className="comparison-results"><div className="legend"><span><i className="legend-swatch revenue-swatch" /> Revenue</span><span><i className="legend-swatch units-swatch" /> Units</span></div>{results.map((entry) => <div className="comparison-row" key={entry.store_id}><strong>{entry.store_name}</strong><span className="cell-secondary">{entry.city}</span><div className="comparison-bars"><div className="comparison-bar-line"><div className="bar-track"><div className="bar-fill" style={{ width: `${maxRevenue ? Number(entry.revenue_sek) / maxRevenue * 100 : 0}%` }} /></div><span>{formatMoney(entry.revenue_sek)}</span></div><div className="comparison-bar-line"><div className="bar-track"><div className="bar-fill bar-fill--units" style={{ width: `${maxUnits ? entry.units_sold / maxUnits * 100 : 0}%` }} /></div><span>{formatNumber(entry.units_sold)} units</span></div></div></div>)}</div>}
   </section>
 }
 
-export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
+export function Dashboard({ onSessionExpired, subdued, refreshKey, onExplainKpi, asking }: {
   onSessionExpired: () => void
   subdued: boolean
   refreshKey: number
+  onExplainKpi: (card: KpiCard, filters: DashboardFilters, displayScope: string) => void
+  asking: boolean
 }) {
   const [brandId, setBrandId] = useState('')
   const [productId, setProductId] = useState('')
@@ -213,7 +250,11 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
   const [customStart, setCustomStart] = useState('2026-04-01')
   const [customEnd, setCustomEnd] = useState('2026-06-30')
   const [comparisonProductId, setComparisonProductId] = useState('')
-  const [comparisonStoreIds, setComparisonStoreIds] = useState<string[]>([])
+  const [comparisonSelection, setComparisonSelection] = useState<ComparisonSelection>({ ids: [], removedCount: 0 })
+  const [onlyStoresWithSales, setOnlyStoresWithSales] = useState(true)
+  const [comparisonAvailability, setComparisonAvailability] = useState<{ key: string; stores: StoreOption[]; error: string | null } | null>(null)
+  const [comparisonRefreshKey, setComparisonRefreshKey] = useState(0)
+  const [comparisonResult, setComparisonResult] = useState<{ key: string; overview: DashboardOverview | null; error: string | null } | null>(null)
   const [options, setOptions] = useState<DashboardOptions | null>(null)
   const [overview, setOverview] = useState<DashboardOverview | null>(null)
   const [overviewRefreshKey, setOverviewRefreshKey] = useState(0)
@@ -266,14 +307,60 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
   const [startDate, endDate] = options ? periodDates(periodKind, activeKey, customStart, customEnd, options) : ['2026-04-01', '2026-06-30']
   const validRange = Boolean(startDate && endDate && startDate <= endDate && (!options?.min_date || startDate >= options.min_date) && (!options?.max_date || endDate <= options.max_date))
   const filters: DashboardFilters = useMemo(() => ({ start_date: startDate, end_date: endDate, brand_id: brandId, product_id: productId, store_id: storeId, region }), [startDate, endDate, brandId, productId, storeId, region])
+  const comparisonFilters = useMemo(() => ({ start_date: startDate, end_date: endDate, brand_id: brandId, product_id: comparisonProductId, region }), [startDate, endDate, brandId, comparisonProductId, region])
+  const comparisonKey = JSON.stringify([comparisonFilters, comparisonRefreshKey])
+  const currentAvailability = comparisonAvailability?.key === comparisonKey ? comparisonAvailability : null
+  const loadingComparisonStores = Boolean(onlyStoresWithSales && comparisonProductId && validRange && !currentAvailability)
+  const comparisonStoreError = onlyStoresWithSales ? currentAvailability?.error ?? null : null
+  const comparisonStores = useMemo(() => {
+    if (!comparisonProductId || !validRange) return []
+    return onlyStoresWithSales ? currentAvailability?.stores ?? [] : options?.stores.filter((store) => !region || store.region === region) ?? []
+  }, [comparisonProductId, validRange, onlyStoresWithSales, currentAvailability, options, region])
+  const comparisonStoreIds = useMemo(() => retainComparisonStores(comparisonSelection.ids, comparisonStores).ids, [comparisonSelection.ids, comparisonStores])
+  const comparisonResultKey = JSON.stringify([comparisonFilters, comparisonStoreIds])
+  const currentComparisonResult = comparisonResult?.key === comparisonResultKey ? comparisonResult : null
+  const hasComparison = Boolean(comparisonProductId && validRange && comparisonStoreIds.length >= 2)
+
+  useEffect(() => {
+    if (!onlyStoresWithSales || !options || !validRange || !comparisonProductId || currentAvailability) return
+    const controller = new AbortController()
+    getComparisonStores(comparisonFilters, controller.signal)
+      .then((stores) => {
+        if (controller.signal.aborted) return
+        setComparisonAvailability({ key: comparisonKey, stores, error: null })
+        setComparisonSelection((current) => retainComparisonStores(current.ids, stores))
+      })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted || isAbort(requestError)) return
+        if (requestError instanceof ApiError && requestError.status === 401) onSessionExpired()
+        else setComparisonAvailability({ key: comparisonKey, stores: [], error: 'Could not load stores with sales. Retry or turn the filter off.' })
+      })
+    return () => controller.abort()
+  }, [onlyStoresWithSales, options, validRange, comparisonProductId, comparisonFilters, comparisonKey, currentAvailability, onSessionExpired])
+
+  useEffect(() => {
+    if (!options || !hasComparison) return
+    const controller = new AbortController()
+    // Comparison changes never replace the dashboard's KPI/trend data.
+    getDashboardOverview({ ...comparisonFilters, store_id: '' }, comparisonProductId, comparisonStoreIds, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setComparisonResult({ key: comparisonResultKey, overview: result, error: null })
+      })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted || isAbort(requestError)) return
+        if (requestError instanceof ApiError && requestError.status === 401) onSessionExpired()
+        else setComparisonResult({ key: comparisonResultKey, overview: null, error: 'Comparison data is unavailable. Try selecting the stores again.' })
+      })
+    return () => controller.abort()
+  }, [options, hasComparison, comparisonFilters, comparisonProductId, comparisonStoreIds, comparisonResultKey, onSessionExpired])
 
   useEffect(() => {
     if (!options || !validRange) { setOverview(null); return }
     const controller = new AbortController()
     setLoadingOverview(true)
     setOverview(null)
-    getDashboardOverview(filters, comparisonProductId, comparisonStoreIds, controller.signal)
-      .then((result) => { setOverview(result); setError(null) })
+    getDashboardOverview(filters, '', [], controller.signal)
+      .then((result) => { if (!controller.signal.aborted) { setOverview(result); setError(null) } })
       .catch((requestError: unknown) => {
         if (isAbort(requestError)) return
         if (requestError instanceof ApiError && requestError.status === 401) onSessionExpired()
@@ -282,7 +369,7 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingOverview(false) })
     return () => controller.abort()
-  }, [options, validRange, filters, comparisonProductId, comparisonStoreIds, overviewRefreshKey, refreshKey, onSessionExpired])
+  }, [options, validRange, filters, overviewRefreshKey, refreshKey, onSessionExpired])
 
   function changeBrand(value: string) {
     setBrandId(value)
@@ -292,18 +379,17 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
     setStoreId('')
     setRegion('')
     setComparisonProductId('')
-    setComparisonStoreIds([])
+    setComparisonSelection({ ids: [], removedCount: 0 })
   }
 
   function changeRegion(value: string) {
     setRegion(value)
     if (storeId && options?.stores.find((store) => store.store_id === storeId)?.region !== value && value) setStoreId('')
-    setComparisonStoreIds((current) => value ? current.filter((id) => options?.stores.find((store) => store.store_id === id)?.region === value) : current)
+    if (!onlyStoresWithSales) setComparisonSelection((current) => retainComparisonStores(current.ids, options?.stores.filter((store) => !value || store.region === value) ?? []))
   }
 
   function changeStore(value: string) {
     setStoreId(value)
-    if (value) setComparisonStoreIds((current) => current.includes(value) ? current : [value, ...current])
   }
 
   function resetFilters() {
@@ -367,6 +453,13 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
                 : card.kpi_id === 'top_store' && overview.stores[0]
                   ? <small>{formatMoney(overview.stores[0].revenue_sek)} · {formatNumber(overview.stores[0].units_sold)} units</small>
                   : <small>{card.detail}</small>}
+          {card.explanation_prompt
+            ? <button type="button" className="kpi-explain" disabled={asking}
+                aria-label={`Explain ${card.label} with AI`}
+                onClick={() => onExplainKpi(card, filters, `${scopeDetails} · ${overview.start_date} – ${overview.end_date} (inclusive)${card.kpi_id === 'revenue_growth' ? ` · Preceding equal-length period: ${overview.previous_start_date} – ${overview.previous_end_date}` : ''}`)}>
+                Explain <svg width="14" height="14" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m10 2 2.2 5.8L18 10l-5.8 2.2L10 18l-2.2-5.8L2 10l5.8-2.2L10 2Z" fill="currentColor" /></svg>
+              </button>
+            : <small>AI explanation is unavailable for this metric.</small>}
         </article>)}
       </>}
     </section>
@@ -379,21 +472,33 @@ export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
         document.getElementById(`analytics-tab-${next}`)?.focus()
       }}><strong>{tab.title}</strong><span>{tab.subtitle}</span></button>)}</div>
       <div id="analytics-panel" role="tabpanel" aria-labelledby={`analytics-tab-${activeTab}`} tabIndex={0}>
-        {!overview ? <p className="loading-block" role="status">{loadingOverview ? 'Loading analytics…' : 'Choose valid filters to see sales.'}</p> : <>
-          {activeTab === 'performance' && <div className="analytics-content"><div className="section-heading"><div><h2 id="trend-heading">Sales over time</h2><p>Revenue · SEK · {overview.trend_granularity}</p></div></div><TrendChart overview={overview} /></div>}
-          {activeTab === 'products' && <TopProducts overview={overview} />}
-          {activeTab === 'distribution' && <StorePerformance overview={overview} sort={sort} onSort={setSort} />}
-          {activeTab === 'comparison' && options && <Comparison
-            options={{ ...options, stores: filteredStores }}
-            overview={overview}
+        {activeTab === 'comparison' && options ? <Comparison
+            options={{ ...options, stores: comparisonStores }}
+            overview={hasComparison ? currentComparisonResult?.overview ?? null : null}
             productId={comparisonProductId}
             storeIds={comparisonStoreIds}
             onProductChange={(id) => { setComparisonProductId(id); if (productId) setProductId(id) }}
             onStoreToggle={(id) => {
-              if (id === storeId && comparisonStoreIds.includes(id)) setStoreId('')
-              setComparisonStoreIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id])
+              setComparisonSelection({ ids: comparisonStoreIds.includes(id) ? comparisonStoreIds.filter((value) => value !== id) : [...comparisonStoreIds, id], removedCount: 0 })
             }}
-          />}
+            onlyWithSales={onlyStoresWithSales}
+            onOnlyWithSalesChange={(value) => {
+              setOnlyStoresWithSales(value)
+              setComparisonSelection((current) => value && currentAvailability && !currentAvailability.error
+                ? retainComparisonStores(current.ids, currentAvailability.stores)
+                : { ...current, removedCount: 0 })
+            }}
+            loadingStores={loadingComparisonStores}
+            storeError={comparisonStoreError}
+            removedStoreCount={comparisonSelection.removedCount}
+            onRetryStores={() => setComparisonRefreshKey((current) => current + 1)}
+            validRange={validRange}
+            loadingResults={hasComparison && !currentComparisonResult}
+            resultsError={hasComparison ? currentComparisonResult?.error ?? null : null}
+          /> : !overview ? <p className="loading-block" role="status">{loadingOverview ? 'Loading analytics…' : 'Choose valid filters to see sales.'}</p> : <>
+          {activeTab === 'performance' && <div className="analytics-content"><div className="section-heading"><div><h2 id="trend-heading">Sales over time</h2><p>Revenue · SEK · {overview.trend_granularity}</p></div></div><TrendChart overview={overview} /></div>}
+          {activeTab === 'products' && <TopProducts overview={overview} />}
+          {activeTab === 'distribution' && <StorePerformance overview={overview} sort={sort} onSort={setSort} />}
         </>}
       </div>
     </section>

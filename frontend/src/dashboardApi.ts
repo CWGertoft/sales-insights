@@ -1,4 +1,4 @@
-import { ApiError } from './auth'
+import { ApiError } from './auth.ts'
 
 export type BrandOption = { brand_id: string; brand_name: string }
 export type ProductOption = {
@@ -24,12 +24,14 @@ export type DashboardFilters = {
   store_id: string
   region: string
 }
+export type ComparisonStoreFilters = Pick<DashboardFilters, 'start_date' | 'end_date' | 'product_id' | 'brand_id' | 'region'>
 export type KpiCard = {
   kpi_id: string
   label: string
   format: 'currency' | 'percent' | 'number' | 'text'
   value: string | number | null
   detail: string
+  explanation_prompt: string | null
 }
 export type DashboardOverview = {
   start_date: string
@@ -88,6 +90,7 @@ function parseOverview(value: unknown): DashboardOverview {
       !['units_sold', 'active_stores', 'transaction_count'].every((field) => typeof metrics[field] === 'number') ||
       !Array.isArray(value.kpis) || value.kpis.length !== 4 ||
       !value.kpis.every((item) => hasStrings(item, ['kpi_id', 'label', 'format', 'detail']) &&
+        (item.explanation_prompt == null || typeof item.explanation_prompt === 'string') &&
         ['currency', 'percent', 'number', 'text'].includes(item.format) &&
         (item.value === null || typeof item.value === 'string' || typeof item.value === 'number')) ||
       !Array.isArray(value.trend) || !value.trend.every((item) => hasStrings(item, ['period_start', 'revenue_sek'])) ||
@@ -121,6 +124,18 @@ async function dashboardRequest(path: string, signal?: AbortSignal): Promise<unk
 export async function getDashboardOptions(brandId: string, signal?: AbortSignal): Promise<DashboardOptions> {
   const query = brandId ? `?brand_id=${encodeURIComponent(brandId)}` : ''
   return parseOptions(await dashboardRequest(`/api/dashboard/options${query}`, signal))
+}
+
+export async function getComparisonStores(filters: ComparisonStoreFilters, signal?: AbortSignal): Promise<StoreOption[]> {
+  const params = new URLSearchParams({ start_date: filters.start_date, end_date: filters.end_date, product_id: filters.product_id })
+  if (filters.brand_id) params.set('brand_id', filters.brand_id)
+  if (filters.region) params.set('region', filters.region)
+  const value = await dashboardRequest(`/api/dashboard/comparison-stores?${params}`, signal)
+  if (!Array.isArray(value) || !value.every((item) => hasStrings(item, ['store_id', 'store_name', 'city', 'region'])) ||
+      new Set(value.map((item) => item.store_id)).size !== value.length) {
+    throw new Error('The API returned unexpected comparison stores.')
+  }
+  return value as StoreOption[]
 }
 
 export async function getDashboardOverview(

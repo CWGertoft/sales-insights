@@ -223,7 +223,10 @@ def test_fallback_actions_remain_role_relevant() -> None:
     assert product[0].recommended_action != account[0].recommended_action
 
 
-def test_provider_schema_is_compatible_and_raw_reply_is_strictly_validated() -> None:
+def test_provider_schema_is_compatible_and_raw_reply_is_strictly_validated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "mock-never-sent")
     payload = {
         "insights": [
             {

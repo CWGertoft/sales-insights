@@ -1,4 +1,5 @@
 import { ApiError } from './auth.ts'
+import type { KpiContext } from './kpiExplanation.ts'
 
 export type SalesSummary = {
   start_date: string
@@ -58,6 +59,16 @@ export type QuestionResponse = {
   summary: SalesSummary | null
   blocks: ContentBlock[]
   context_token: string | null
+  suggested_followups: string[]
+  applied_scope: {
+    start_date: string
+    end_date: string
+    date_inclusivity: 'inclusive'
+    filters: Record<string, string>
+    brands: string[]
+    previous_start_date: string | null
+    previous_end_date: string | null
+  } | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -190,22 +201,42 @@ export function parseQuestionResponse(value: unknown): QuestionResponse {
   if (value.context_token != null && typeof value.context_token !== 'string') {
     throw new Error('The API returned unexpected conversation context.')
   }
+  if (value.suggested_followups !== undefined && (!strings(value.suggested_followups) ||
+      value.suggested_followups.length > 3 ||
+      value.suggested_followups.some((item) => item.trim().length < 3 || item.length > 1000) ||
+      new Set(value.suggested_followups).size !== value.suggested_followups.length)) {
+    throw new Error('The API returned unexpected suggested follow-ups.')
+  }
+  const scope = value.applied_scope
+  if (scope != null && (!isRecord(scope) || typeof scope.start_date !== 'string' ||
+      typeof scope.end_date !== 'string' || scope.date_inclusivity !== 'inclusive' ||
+      !filters(scope.filters) || !strings(scope.brands) ||
+      !(scope.previous_start_date === null || typeof scope.previous_start_date === 'string') ||
+      !(scope.previous_end_date === null || typeof scope.previous_end_date === 'string'))) {
+    throw new Error('The API returned unexpected applied scope.')
+  }
   return {
     status: value.status as QuestionResponse['status'],
     answer: value.answer,
     summary: summary == null ? null : summary as SalesSummary,
     blocks: value.blocks ? value.blocks.map(parseBlock) : [{ type: 'text', content: value.answer }],
     context_token: typeof value.context_token === 'string' ? value.context_token : null,
+    suggested_followups: value.status === 'answered' && value.context_token && strings(value.suggested_followups)
+      ? value.suggested_followups : [],
+    applied_scope: scope == null ? null : scope as QuestionResponse['applied_scope'],
   }
 }
 
-export async function askQuestion(question: string, csrfToken: string, contextToken?: string | null): Promise<QuestionResponse> {
+export async function askQuestion(
+  question: string, csrfToken: string, contextToken?: string | null, kpiContext?: KpiContext,
+): Promise<QuestionResponse> {
   const response = await fetch('/api/ai/ask', {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ question, ...(contextToken ? { context_token: contextToken } : {}) }),
+    body: JSON.stringify({ question, ...(kpiContext ? { kpi_context: kpiContext }
+      : contextToken ? { context_token: contextToken } : {}) }),
   })
   if (!response.ok) {
     let detail: unknown

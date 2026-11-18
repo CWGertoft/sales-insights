@@ -18,42 +18,71 @@ from app.schemas.dashboard import (
 KPI_REGISTRY: tuple[KpiDefinition, ...] = (
     KpiDefinition(
         kpi_id="total_revenue",
+        explanation_prompt=(
+            "Analyze total revenue for this selected period and identify the main "
+            "products and stores contributing to it."
+        ),
         label="Total revenue",
         description="Recorded revenue in the selected period.",
         format="currency",
     ),
     KpiDefinition(
         kpi_id="revenue_growth",
+        explanation_prompt=(
+            "Explain the revenue change versus the preceding equal-length period. "
+            "Which measured product and store contributions should we "
+            "investigate?"
+        ),
         label="Revenue change",
         description="Change from the preceding equal-length period.",
         format="percent",
     ),
     KpiDefinition(
         kpi_id="units_sold",
+        explanation_prompt=(
+            "Analyze recorded units sold for this selected period, with product "
+            "and store breakdowns."
+        ),
         label="Units sold",
         description="Recorded units in the selected period.",
         format="number",
     ),
     KpiDefinition(
         kpi_id="active_stores",
+        explanation_prompt=(
+            "Show sales by store for this selected period, including the count of "
+            "stores with recorded sales."
+        ),
         label="Active stores",
         description="Stores with recorded sales in the selected period.",
         format="number",
     ),
     KpiDefinition(
         kpi_id="order_lines",
+        explanation_prompt=(
+            "Analyze the recorded order-line count for this selected period with "
+            "a product breakdown."
+        ),
         label="Order lines",
         description="Recorded sales rows in the selected period.",
         format="number",
     ),
     KpiDefinition(
         kpi_id="top_product",
+        explanation_prompt=(
+            "Compare products by recorded revenue for this selected period and "
+            "analyze the highest-revenue product."
+        ),
         label="Top product",
         description="Highest-revenue product in the selected scope.",
         format="text",
     ),
     KpiDefinition(
         kpi_id="top_store",
+        explanation_prompt=(
+            "Compare stores by recorded revenue for this selected period and "
+            "analyze the highest-revenue store."
+        ),
         label="Top store",
         description="Highest-revenue store in the selected scope.",
         format="text",
@@ -174,6 +203,7 @@ def build_kpi_cards(
             format=registry[kpi_id].format,
             value=values[kpi_id][0],
             detail=values[kpi_id][1],
+            explanation_prompt=registry[kpi_id].explanation_prompt,
         )
         for kpi_id in resolve_kpi_ids(selected)
     ]
