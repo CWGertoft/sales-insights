@@ -33,11 +33,16 @@ def generate(*, contents, config, **kwargs):
             if "product" in question
             else "brand",
         )
-    elif "contributed" in question:
+    elif "contributed" in question or "compare " in question:
         name = "compare_performance"
-        arguments.update(dimension="product", rank_by="decline")
+        arguments.update(
+            dimension="store" if "store" in question else "product",
+            rank_by="decline" if "decline" in question else "revenue",
+        )
     else:
         name = "calculate_metrics"
+    if "q1 2026" in question:
+        arguments.update(start_date="2026-01-01", end_date="2026-03-31")
     return types.GenerateContentResponse(
         candidates=[
             types.Candidate(

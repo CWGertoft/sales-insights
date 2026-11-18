@@ -7,6 +7,7 @@ import hmac
 import re
 import secrets
 from datetime import date
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -27,6 +28,8 @@ class ConversationContext(BaseModel):
     results: list[AnalysisResult | SalesSummary] = Field(max_length=2)
     visual: VisualizationResult | None = None
     ambiguous_scope: bool = False
+    entity_dimension: Literal["product", "brand", "store"] | None = None
+    entity_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 def compact_result(

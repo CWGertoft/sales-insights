@@ -159,6 +159,196 @@ def sql_totals(user, start="2026-04-01", end="2026-06-30", **filters):
 
 
 @pytest.mark.parametrize("user", USERS)
+def test_kpi_scope_http_filters_comparison_and_suggestions_match_sql(
+    client, gemini, user
+):
+    account = login(client, user).json()
+    brand = sorted(ACCESS[user])[0]
+    options = client.get("/api/dashboard/options", params={"brand_id": brand}).json()
+    product = options["products"][0]["product_id"]
+    store = options["stores"][0]
+    filters = {
+        "brand_id": brand,
+        "product_id": product,
+        "store_id": store["store_id"],
+        "region": store["region"],
+    }
+    call(gemini, "calculate_metrics")  # Deliberately omit every selected filter.
+    response = client.post(
+        "/api/ai/ask",
+        json={
+            "question": "Explain the revenue change for this selected period.",
+            "kpi_context": {
+                **PERIOD,
+                **filters,
+                "kpi_id": "revenue_growth",
+                "session_binding": account["csrf_token"],
+                "comparison": "preceding_equal_length",
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    analysis = result["analysis"]
+    assert analysis["current"]["filters"] == filters
+    assert Decimal(analysis["current"]["revenue_sek"]) == sql_totals(user, **filters)[0]
+    assert (
+        Decimal(analysis["previous"]["revenue_sek"])
+        == sql_totals(user, "2025-12-31", "2026-03-31", **filters)[0]
+    )
+    assert analysis["current"]["units_sold"] == sql_totals(user, **filters)[1]
+    assert gemini.call_count == 1
+    if result["status"] == "answered":
+        assert result["applied_scope"]["previous_start_date"] == "2025-12-31"
+        assert result["suggested_followups"]
+    else:
+        assert result["suggested_followups"] == []
+    for forbidden in set(BRANDS) - ACCESS[user]:
+        denied = client.post(
+            "/api/ai/ask",
+            json={
+                "question": "Explain this total revenue.",
+                "kpi_context": {
+                    **PERIOD,
+                    "kpi_id": "total_revenue",
+                    "brand_id": forbidden,
+                    "session_binding": account["csrf_token"],
+                },
+            },
+        )
+        assert denied.status_code == 404
+    assert gemini.call_count == 1
+
+
+def test_kpi_continuous_journey_and_private_context_over_real_http(client, gemini):
+    account = login(client, "U02").json()
+    context = {
+        **PERIOD,
+        "kpi_id": "revenue_growth",
+        "brand_id": "B01",
+        "session_binding": account["csrf_token"],
+        "comparison": "preceding_equal_length",
+    }
+    call(gemini, "calculate_metrics")
+    first = client.post(
+        "/api/ai/ask",
+        json={
+            "question": "Explain the revenue change for this selected period.",
+            "kpi_context": context,
+        },
+    ).json()
+    assert first["status"] == "answered"
+    assert (
+        Decimal(first["analysis"]["current"]["revenue_sek"])
+        == sql_totals("U02", brand_id="B01")[0]
+    )
+    suggestion = next(q for q in first["suggested_followups"] if "product" in q)
+    call(gemini, "compare_performance", dimension="product", rank_by="decline")
+    second = ask(client, suggestion, first["context_token"])
+    assert second.status_code == 200
+    assert second.json()["analysis"]["filters"] == {"brand_id": "B01"}
+    assert second.json()["analysis"]["start_date"] == "2026-04-01"
+    call(gemini, "get_sales_data", start_date="2026-01-01", end_date="2026-03-31")
+    changed = ask(client, "What about B03 in Q1 2026?", second.json()["context_token"])
+    assert changed.status_code == 200
+    assert (
+        Decimal(changed.json()["analysis"]["revenue_sek"])
+        == sql_totals("U02", "2026-01-01", "2026-03-31", brand_id="B03")[0]
+    )
+    assert client.post("/api/auth/logout").status_code == 204
+    for user in USERS:
+        login(client, user)
+        before = gemini.call_count
+        assert ask(client, suggestion, first["context_token"]).status_code == 422
+        assert (
+            client.post(
+                "/api/ai/ask",
+                json={
+                    "question": "Explain this revenue change.",
+                    "kpi_context": context,
+                },
+            ).status_code
+            == 422
+        )
+        assert gemini.call_count == before
+
+
+def test_active_store_kpi_count_matches_independent_sql(client, gemini):
+    account = login(client, "U02").json()
+    call(gemini, "get_sales_data", group_by="store")
+    response = client.post(
+        "/api/ai/ask",
+        json={
+            "question": "Show sales by store for this selected period.",
+            "kpi_context": {
+                **PERIOD,
+                "kpi_id": "active_stores",
+                "session_binding": account["csrf_token"],
+            },
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert len(result["analysis"]["rows"]) == sql_totals("U02")[3]
+    assert f"Stores with recorded sales: {sql_totals('U02')[3]}" in result["answer"]
+
+
+@pytest.mark.parametrize("user", USERS)
+def test_comparison_store_eligibility_matches_independent_sql(client, gemini, user):
+    login(client, user)
+    product = next(
+        item for item in PRODUCTS.values() if item["brand_id"] in ACCESS[user]
+    )
+    for period in (PERIOD, {"start_date": "2026-06-30", "end_date": "2026-06-30"}):
+        params = {
+            **period,
+            "product_id": product["product_id"],
+            "brand_id": product["brand_id"],
+        }
+        response = client.get("/api/dashboard/comparison-stores", params=params)
+        assert response.status_code == 200
+        with engine.connect() as db:
+            expected = db.execute(
+                text(
+                    "SELECT DISTINCT s.store_id, s.region FROM orders o "
+                    "JOIN stores s USING(store_id) JOIN products p USING(product_id) "
+                    "WHERE p.brand_id = ANY(:brands) AND p.product_id = :product "
+                    "AND o.order_date BETWEEN :start AND :end"
+                ),
+                {
+                    "brands": sorted(ACCESS[user]),
+                    "product": product["product_id"],
+                    "start": date.fromisoformat(period["start_date"]),
+                    "end": date.fromisoformat(period["end_date"]),
+                },
+            ).all()
+        assert {store["store_id"] for store in response.json()} == {
+            row[0] for row in expected
+        }
+        assert response.headers["cache-control"] == "no-store"
+        if expected:
+            region = expected[0][1]
+            regional = client.get(
+                "/api/dashboard/comparison-stores", params={**params, "region": region}
+            )
+            assert regional.status_code == 200
+            assert {store["store_id"] for store in regional.json()} == {
+                row[0] for row in expected if row[1] == region
+            }
+    forbidden = next(
+        item for item in PRODUCTS.values() if item["brand_id"] not in ACCESS[user]
+    )
+    assert (
+        client.get(
+            "/api/dashboard/comparison-stores",
+            params={**PERIOD, "product_id": forbidden["product_id"], "user_id": "U04"},
+        ).status_code
+        == 404
+    )
+    gemini.assert_not_called()
+
+
+@pytest.mark.parametrize("user", USERS)
 def test_five_user_http_access_matrix_and_independent_totals(client, user):
     for credentials in [
         {"email": USERS[user]["email"], "password": "incorrect"},

@@ -73,6 +73,7 @@ class KpiDefinition(BaseModel):
     label: str
     description: str
     format: KpiFormat
+    explanation_prompt: str | None = None
 
 
 class KpiCard(BaseModel):
@@ -81,6 +82,7 @@ class KpiCard(BaseModel):
     format: KpiFormat
     value: str | int | None
     detail: str
+    explanation_prompt: str | None = None
 
 
 class KpiPreferencesUpdate(BaseModel):

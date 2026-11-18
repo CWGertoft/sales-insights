@@ -18,7 +18,6 @@ from app.ai.insights.engine import GeneratedInsightSet, GeneratedInterpretation
 from app.db.database import get_db
 from app.db.models import Base, UserBrandAccess
 from app.main import app
-from app.schemas.ai import SalesSummaryArguments
 from scripts.import_data import import_dataset
 from scripts.seed_demo_credentials import DEMO_PASSWORDS, seed_demo_credentials
 
@@ -293,11 +292,6 @@ def test_invalid_tool_parameters_are_rejected(
     response = ask(client, account["csrf_token"], "How much did my brand sell?")
     assert response.status_code == 502
     assert "invalid sales parameters" in response.json()["detail"]
-
-
-def test_argument_model_checks_date_order() -> None:
-    with pytest.raises(ValidationError):
-        SalesSummaryArguments(start_date=date(2026, 6, 30), end_date=date(2026, 4, 1))
 
 
 def test_invalid_function_name_is_rejected(

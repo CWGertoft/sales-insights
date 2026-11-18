@@ -1,12 +1,14 @@
-import { type FormEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, type FormEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type AuthState, ApiError, getAuth, login, logout } from './auth'
 import { askQuestion, type QuestionResponse } from './ai'
 import { ChatChart, ChatTable } from './ChatVisualization'
 import { DashboardKpiSettings } from './DashboardKpiSettings'
 import { InsightCards } from './InsightCards'
+import { ResponseOverview, ResponseScope, ResponseSummary, ResponseText } from './ResponsePresentation'
 import { Dashboard } from './SalesDashboard'
-import { formatDate, formatMoney, formatNumber } from './dashboardApi'
+import { type DashboardFilters, type KpiCard } from './dashboardApi'
 import { fetchHealth } from './health'
+import { createKpiPrefill, type KpiContext, type KpiPrefill } from './kpiExplanation'
 
 type ConnectionState = 'loading' | 'connected' | 'error'
 type ChatEntry = {
@@ -14,6 +16,7 @@ type ChatEntry = {
   role: 'user' | 'assistant'
   text: string
   response?: QuestionResponse
+  requestScope?: { contextToken?: string | null; kpiContext?: KpiContext }
 }
 type ChatSession = {
   id: number
@@ -99,21 +102,31 @@ function QuestionComposer({ question, setQuestion, onSubmit, asking, composerRef
   </form>
 }
 
-function AssistantMessage({ response }: { response: QuestionResponse }) {
+export function AssistantMessage({ response, asking, onFollowup }: {
+  response: QuestionResponse
+  asking: boolean
+  onFollowup: (question: string, contextToken: string) => void
+}) {
   return <div className="chat-answer">
-    {response.blocks.map((block, index) => block.type === 'text'
-      ? <p key={index}>{block.content}</p>
+    {response.blocks.map((block, index) => <Fragment key={index}>{block.type === 'text'
+      ? index === 0 && (response.summary || response.blocks.some((content) => content.type !== 'text'))
+        ? <ResponseOverview content={block.content} response={response} />
+        : <ResponseText content={block.content} />
       : block.type === 'chart'
-        ? <ChatChart key={index} block={block} />
+        ? <ChatChart block={block} />
         : block.type === 'table'
-          ? <ChatTable key={index} block={block} />
-          : <InsightCards key={index} insights={block.insights} />)}
-    {response.summary && <dl className="answer-facts">
-      <div><dt>Revenue</dt><dd>{formatMoney(response.summary.revenue_sek)}</dd></div>
-      <div><dt>Units sold</dt><dd>{formatNumber(response.summary.units_sold)}</dd></div>
-      <div><dt>Period</dt><dd>{formatDate(response.summary.start_date)} – {formatDate(response.summary.end_date)}</dd></div>
-      <div><dt>Brands</dt><dd>{response.summary.brands.join(', ') || 'None assigned'}</dd></div>
-    </dl>}
+          ? <ChatTable block={block} />
+          : <InsightCards insights={block.insights} />}
+      {index === 0 && response.summary && <ResponseSummary summary={response.summary} scope={response.applied_scope} />}
+    </Fragment>)}
+    {response.blocks.length === 0 && response.summary && <ResponseSummary summary={response.summary} scope={response.applied_scope} />}
+    {response.applied_scope && <ResponseScope scope={response.applied_scope} />}
+    {response.status === 'answered' && response.context_token && response.suggested_followups.length > 0 &&
+      <div className="contextual-followups" aria-label="Suggested follow-up questions">
+        <span>Explore further</span>
+        {response.suggested_followups.map((suggestion) => <button type="button" key={suggestion} disabled={asking}
+          onClick={() => onFollowup(suggestion, response.context_token!)}>{suggestion}</button>)}
+      </div>}
   </div>
 }
 
@@ -126,6 +139,8 @@ function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [question, setQuestion] = useState('')
+  const [kpiPrefill, setKpiPrefill] = useState<KpiPrefill | null>(null)
+  const [savedDraft, setSavedDraft] = useState<{ question: string; chatId: number | null; kpi: KpiPrefill | null } | null>(null)
   const [asking, setAsking] = useState(false)
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([])
   const [activeChatId, setActiveChatId] = useState<number | null>(null)
@@ -142,6 +157,7 @@ function App() {
   const messageId = useRef(0)
   const sessionId = useRef(0)
   const requestInFlight = useRef(false)
+  const sessionGeneration = useRef(0)
 
   const changeChatView = useCallback((open: boolean) => {
     previousComposerRect.current = composerRef.current?.getBoundingClientRect() ?? null
@@ -149,8 +165,11 @@ function App() {
   }, [])
 
   const clearSession = useCallback(() => {
+    sessionGeneration.current += 1
     setAuth(null)
     setQuestion('')
+    setKpiPrefill(null)
+    setSavedDraft(null)
     setChatSessions([])
     setActiveChatId(null)
     setChatOpen(false)
@@ -212,6 +231,7 @@ function App() {
         changeChatView(false)
         setActiveChatId(null)
         setQuestion('')
+        setKpiPrefill(null)
         event.preventDefault()
       }
     }
@@ -241,10 +261,14 @@ function App() {
     setError(null)
     try {
       setAuth(await login(email, password))
+      sessionGeneration.current += 1
       setPassword('')
       setChatSessions([])
       setActiveChatId(null)
       setChatOpen(false)
+      setQuestion('')
+      setKpiPrefill(null)
+      setSavedDraft(null)
     } catch (requestError) {
       setError(errorMessage(requestError))
     } finally {
@@ -267,9 +291,29 @@ function App() {
     }
   }
 
-  async function submitQuestion(submitted: string) {
+  function explainKpi(card: KpiCard, filters: DashboardFilters, displayScope: string) {
+    if (!auth || requestInFlight.current) return
+    const prefill = createKpiPrefill(card, filters, auth.csrf_token, displayScope)
+    if (!prefill) return
+    if (question.trim()) setSavedDraft({ question, chatId: activeChatId, kpi: kpiPrefill })
+    setKpiPrefill(prefill)
+    setQuestion(prefill.question)
+    setActiveChatId(null)
+    changeChatView(true)
+    requestAnimationFrame(() => {
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      composerRef.current?.querySelector('input')?.focus()
+    })
+  }
+
+  async function submitQuestion(submitted: string, sourceContext?: string) {
     if (!auth || !submitted || requestInFlight.current) return
     requestInFlight.current = true
+    const generation = sessionGeneration.current
+    if (sourceContext) {
+      if (question.trim()) setSavedDraft({ question, chatId: activeChatId, kpi: kpiPrefill })
+      setKpiPrefill(null)
+    }
     const targetChatId = activeChatId ?? ++sessionId.current
     const previousSession = chatSessions.find((session) => session.id === targetChatId)
     const retrying = Boolean(
@@ -277,7 +321,16 @@ function App() {
       previousSession.messages.at(-1)?.role === 'user' &&
       previousSession.messages.at(-1)?.text === submitted,
     )
-    const entry: ChatEntry = { id: ++messageId.current, role: 'user', text: submitted }
+    const requestScope = retrying && previousSession?.errorStatus !== 422
+      ? previousSession?.messages.at(-1)?.requestScope
+      : {
+          contextToken: sourceContext ?? (previousSession?.errorStatus === 422
+            ? null
+            : previousSession?.messages.slice().reverse().find((message) => message.role === 'assistant')
+              ?.response?.context_token),
+          kpiContext: sourceContext ? undefined : kpiPrefill?.context,
+        }
+    const entry: ChatEntry = { id: ++messageId.current, role: 'user', text: submitted, requestScope }
     setChatSessions((current) => activeChatId === null
       ? [{ id: targetChatId, title: submitted.slice(0, 72), createdAt: Date.now(), messages: [entry], error: null, errorStatus: null }, ...current]
       : current.map((session) => session.id === targetChatId
@@ -288,16 +341,15 @@ function App() {
     setAsking(true)
     if (!chatOpen) changeChatView(true)
     try {
-      const previousContext = previousSession?.errorStatus === 422
-        ? null
-        : previousSession?.messages.slice().reverse().find((message) => message.role === 'assistant')
-          ?.response?.context_token
-      const response = await askQuestion(submitted, auth.csrf_token, previousContext)
+      const response = await askQuestion(submitted, auth.csrf_token, requestScope?.contextToken, requestScope?.kpiContext)
+      if (generation !== sessionGeneration.current) return
+      setKpiPrefill(null)
       const reply: ChatEntry = { id: ++messageId.current, role: 'assistant', text: response.answer, response }
       setChatSessions((current) => current.map((session) => session.id === targetChatId
         ? { ...session, messages: [...session.messages, reply] }
         : session))
     } catch (requestError) {
+      if (generation !== sessionGeneration.current) return
       if (requestError instanceof ApiError && requestError.status === 401) clearSession()
       else {
         setQuestion(submitted)
@@ -363,26 +415,34 @@ function App() {
     </dialog>
     <dialog ref={historyDialog} className="history-dialog" aria-labelledby="history-title" onClose={() => setHistoryOpen(false)}>
       <div className="dialog-heading"><div><h2 id="history-title">Chat history</h2><p>From this sign-in session</p></div><button type="button" className="drawer-close" onClick={() => setHistoryOpen(false)} aria-label="Close history"><CloseIcon /></button></div>
-      <ul className="history-list">{chatSessions.map((session) => <li key={session.id}><button type="button" onClick={() => { setActiveChatId(session.id); setQuestion(''); setHistoryOpen(false); changeChatView(true) }}><strong>{session.title}</strong><span>{historyDate.format(session.createdAt)}</span></button></li>)}</ul>
+      <ul className="history-list">{chatSessions.map((session) => <li key={session.id}><button type="button" onClick={() => { setActiveChatId(session.id); setQuestion(''); setKpiPrefill(null); setHistoryOpen(false); changeChatView(true) }}><strong>{session.title}</strong><span>{historyDate.format(session.createdAt)}</span></button></li>)}</ul>
     </dialog>
     <main className="home-content">
       {error && <div className="error-banner" role="alert">{error}</div>}
       <section className={`conversation-stage ${chatOpen ? 'conversation-stage--open' : ''}`} aria-label={chatOpen ? 'Sales conversation' : 'Ask about sales'}>
         {chatOpen && <svg className="conversation-outline" aria-hidden="true"><rect x="0" y="0" width="100%" height="100%" rx="28" /></svg>}
         {chatOpen ? <div className="chat-panel">
-          <div className="chat-heading"><div><p className="chat-kicker">SOLVIGO ASSISTANT</p><h1>Your sales conversation</h1></div><button className="new-chat" type="button" disabled={asking} onClick={() => { setActiveChatId(null); setQuestion(''); changeChatView(false) }}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>New chat</button></div>
+          <div className="chat-heading"><div><p className="chat-kicker">SOLVIGO ASSISTANT</p><h1>Your sales conversation</h1></div><button className="new-chat" type="button" disabled={asking} onClick={() => { setActiveChatId(null); setQuestion(''); setKpiPrefill(null); changeChatView(false) }}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>New chat</button></div>
           <div className="chat-messages" role="log" aria-live="polite" ref={chatMessagesRef}>{activeChat?.messages.map((entry) => <div key={entry.id} className={`chat-message chat-message--${entry.role}`}>
-            {entry.role === 'user' ? <p>{entry.text}</p> : entry.response ? <AssistantMessage response={entry.response} /> : <p>{entry.text}</p>}
+            {entry.role === 'user' ? <p>{entry.text}</p> : entry.response ? <AssistantMessage response={entry.response} asking={asking}
+              onFollowup={(suggestion, token) => void submitQuestion(suggestion, token)} /> : <p>{entry.text}</p>}
           </div>)}
             {asking && <div className="chat-message chat-message--assistant" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
           </div>
           {activeChat?.error && <div className="chat-error" role="alert"><p>{activeChat.error}</p>{activeChat.errorStatus !== 422 && activeChat.errorStatus !== 403 && <button type="button" disabled={asking} onClick={() => void submitQuestion(activeChat.messages.at(-1)?.text ?? '')}>Retry question</button>}</div>}
-        </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p><div className="suggested-questions" aria-label="Suggested questions"><span>Suggested for your role</span><div>{roleQuestions(auth.user.role).map((suggestion) => <button type="button" key={suggestion} disabled={asking} onClick={() => void submitQuestion(suggestion)}>{suggestion}</button>)}</div></div></div>}
-        <QuestionComposer question={question} setQuestion={setQuestion} onSubmit={handleQuestion} asking={asking} composerRef={composerRef} />
-        {chatOpen && <p className="chat-note">Chart and table follow-ups can reuse the previous result. Dashboard filters do not apply to Gemini questions.</p>}
+        </div> : <div className="welcome-copy"><h1>Welcome back, {firstName}.</h1><p>Ask a question, explore your sales data or continue a conversation.</p><div className="suggested-questions" aria-label="Suggested questions"><div>{roleQuestions(auth.user.role).map((suggestion) => <button type="button" key={suggestion} disabled={asking} onClick={() => void submitQuestion(suggestion)}>{suggestion}</button>)}</div></div></div>}
+        <div className="chat-footer">
+          {kpiPrefill && <div className="kpi-prefill" role="status"><strong>Explain KPI</strong><span>{kpiPrefill.displayScope}</span><span>Review or edit the question, then send. Explicit dates or entities in your question override this scope. Card values and labels are display-only; the server recalculates results.</span><button type="button" disabled={asking} onClick={() => setKpiPrefill(null)}>Remove KPI scope</button></div>}
+          {savedDraft && <p className="draft-notice" role="status">Your previous draft is saved. <button type="button" disabled={asking} onClick={() => {
+            setQuestion(savedDraft.question); setActiveChatId(savedDraft.chatId); setKpiPrefill(savedDraft.kpi); setSavedDraft(null)
+            composerRef.current?.querySelector('input')?.focus()
+          }}>Restore previous draft</button></p>}
+          <QuestionComposer question={question} setQuestion={setQuestion} onSubmit={handleQuestion} asking={asking} composerRef={composerRef} />
+          {chatOpen && <p className="chat-note">Follow-ups use the associated verified analysis. Explain with AI carries the selected KPI scope; other new questions use their own scope.</p>}
+        </div>
         {!chatOpen && asking && <div className="hero-loading" role="status" aria-label="Checking your question"><span className="typing-dots"><i /><i /><i /></span></div>}
       </section>
-      <Dashboard key={auth.user.user_id} onSessionExpired={clearSession} subdued={chatOpen} refreshKey={dashboardRefreshKey} />
+      <Dashboard key={auth.user.user_id} onSessionExpired={clearSession} subdued={chatOpen} refreshKey={dashboardRefreshKey} onExplainKpi={explainKpi} asking={asking} />
     </main>
   </div>
 }

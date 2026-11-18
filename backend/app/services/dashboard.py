@@ -176,6 +176,30 @@ def validate_filters(
     return options
 
 
+def get_comparison_stores(
+    db: Session, user_id: str, filters: DashboardFilters
+) -> list[StoreOption]:
+    """Stores with recorded product sales in this authorized, inclusive period."""
+    if not filters.product_id:
+        raise HTTPException(status_code=422, detail="Select a comparison product")
+    validate_filters(db, user_id, filters)
+    statement = (
+        authorized_orders(
+            user_id,
+            filters,
+            Store,
+            start_date=filters.start_date,
+            end_date=filters.end_date,
+        )
+        .distinct()
+        .order_by(Store.store_name, Store.store_id)
+    )
+    return [
+        StoreOption.model_validate(store, from_attributes=True)
+        for store in db.scalars(statement)
+    ]
+
+
 def _totals(
     db: Session, user_id: str, filters: DashboardFilters, start: date, end: date
 ):
@@ -241,10 +265,6 @@ def get_overview(
             raise HTTPException(
                 status_code=422,
                 detail="Comparison store is outside the selected region",
-            )
-        if filters.store_id and filters.store_id not in selected_store_ids:
-            raise HTTPException(
-                status_code=422, detail="Comparison must include the filtered store"
             )
     elif selected_store_ids:
         raise HTTPException(status_code=422, detail="Select a comparison product")

@@ -118,6 +118,8 @@ def test_cross_brand_access_is_rejected_even_with_query_tampering(
 
 def test_logout_requires_csrf_and_invalidates_session(client: TestClient) -> None:
     account = login(client, "U02")
+    original_cookie = client.cookies.get(COOKIE_NAME)
+    assert original_cookie is not None
     assert client.post("/api/auth/logout").status_code == 403
     assert client.get("/api/auth/me").status_code == 200
     assert (
@@ -135,6 +137,9 @@ def test_logout_requires_csrf_and_invalidates_session(client: TestClient) -> Non
         headers={"X-CSRF-Token": account["csrf_token"]},
     )
     assert response.status_code == 204
+    assert client.get("/api/auth/me").status_code == 401
+    # Clearing the browser cookie alone must not leave a reusable server session.
+    client.cookies.set(COOKIE_NAME, original_cookie, path="/api")
     assert client.get("/api/auth/me").status_code == 401
 
 
