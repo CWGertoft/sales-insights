@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.insights import InsightBlock
+
 Grouping = Literal["none", "product", "brand", "store", "day", "month"]
 
 
@@ -169,5 +171,5 @@ class TableBlock(BaseModel):
 
 
 ContentBlock = Annotated[
-    TextBlock | ChartBlock | TableBlock, Field(discriminator="type")
+    TextBlock | ChartBlock | TableBlock | InsightBlock, Field(discriminator="type")
 ]

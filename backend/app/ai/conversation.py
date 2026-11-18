@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.context import is_presentation_followup, read_context, sign_context
 from app.ai.gemini import interpret_question
+from app.ai.insights import generate_business_insights
 from app.ai.responses import (
     as_chart_type,
     blocks_for_result,
@@ -30,6 +31,7 @@ from app.schemas.ai import (
     SalesSummary,
     SalesSummaryArguments,
 )
+from app.schemas.insights import InsightBlock
 from app.services.dashboard import get_options
 
 
@@ -416,6 +418,7 @@ def answer_question(
     empty_results = []
     blocks = []
     latest_visual = None
+    insight_results: list[AnalysisResult | SalesSummary] = []
     for original_call in calls:
         validate_explicit_quarter(body.question, original_call.arguments)
         call = _check_brand_scope(
@@ -445,6 +448,7 @@ def answer_question(
                     call.name, call.arguments.model_copy(update={"rank_by": rank_by})
                 )
         result = execute_tool(db, auth.user.user_id, call)
+        insight_results.append(result)
         if isinstance(result, SalesSummary):
             summary = result
             scope = ", ".join(result.brands) or "your assigned brands"
@@ -469,6 +473,9 @@ def answer_question(
         blocks.extend(result_blocks)
         if visual is not None:
             latest_visual = visual
+    insights = generate_business_insights(body.question, auth.user, insight_results)
+    if insights:
+        blocks.append(InsightBlock(insights=insights))
     return QuestionResponse(
         status="empty" if all(empty_results) else "answered",
         answer="\n\n".join(answers),

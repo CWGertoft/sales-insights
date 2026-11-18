@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from './auth'
 import {
   type DashboardFilters,
+  type KpiCard,
   type DashboardOptions,
   type DashboardOverview,
   formatDate,
@@ -15,6 +16,17 @@ import {
 type PeriodKind = 'month' | 'quarter' | 'year' | 'custom'
 type StoreSort = 'revenue' | 'units'
 type AnalyticsTab = 'performance' | 'products' | 'distribution' | 'comparison'
+
+function kpiValue(card: KpiCard): string {
+  if (card.value === null) return '—'
+  if (card.format === 'currency') return formatMoney(card.value)
+  if (card.format === 'number') return formatNumber(Number(card.value))
+  if (card.format === 'percent') {
+    const value = Number(card.value)
+    return `${value > 0 ? '+' : ''}${value} %`
+  }
+  return String(card.value)
+}
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
@@ -187,7 +199,11 @@ function Comparison({ options, overview, productId, storeIds, onProductChange, o
   </section>
 }
 
-export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () => void; subdued: boolean }) {
+export function Dashboard({ onSessionExpired, subdued, refreshKey }: {
+  onSessionExpired: () => void
+  subdued: boolean
+  refreshKey: number
+}) {
   const [brandId, setBrandId] = useState('')
   const [productId, setProductId] = useState('')
   const [storeId, setStoreId] = useState('')
@@ -266,7 +282,7 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
       })
       .finally(() => { if (!controller.signal.aborted) setLoadingOverview(false) })
     return () => controller.abort()
-  }, [options, validRange, filters, comparisonProductId, comparisonStoreIds, overviewRefreshKey, onSessionExpired])
+  }, [options, validRange, filters, comparisonProductId, comparisonStoreIds, overviewRefreshKey, refreshKey, onSessionExpired])
 
   function changeBrand(value: string) {
     setBrandId(value)
@@ -339,10 +355,19 @@ export function Dashboard({ onSessionExpired, subdued }: { onSessionExpired: () 
     {error && <div className="error-banner" role="alert">{error}</div>}
     <section aria-label="Key performance indicators" className="kpi-grid">
       {loadingOverview || !overview ? ['Total revenue', 'Revenue change', 'Units sold', 'Active stores'].map((label) => <article className="kpi surface kpi--loading" key={label}><span>{label}</span><div className="skeleton" /><div className="skeleton skeleton--short" /></article>) : <>
-        <article className="kpi surface"><span>Total revenue</span><strong>{formatMoney(overview.metrics.revenue_sek)}</strong><small>{periodLabel} · {scopeDetails}</small></article>
-        <article className="kpi surface"><span>Revenue change</span><strong>{overview.metrics.revenue_change_percent === null ? '—' : `${Number(overview.metrics.revenue_change_percent) > 0 ? '+' : ''}${overview.metrics.revenue_change_percent} %`}</strong><small>{changeAmount > 0 ? '+' : ''}{formatMoney(overview.metrics.revenue_change_sek)} vs {formatDate(overview.previous_start_date)} – {formatDate(overview.previous_end_date)}</small>{overview.metrics.revenue_change_percent === null && <small>Percentage unavailable: no prior revenue</small>}</article>
-        <article className="kpi surface"><span>Units sold</span><strong>{formatNumber(overview.metrics.units_sold)}</strong><small>Selected period</small></article>
-        <article className="kpi surface"><span>Active stores</span><strong>{formatNumber(overview.metrics.active_stores)}</strong><small>Stores with sales</small></article>
+        {overview.kpis.map((card) => <article className={`kpi surface ${card.format === 'text' ? 'kpi--text' : ''}`} key={card.kpi_id}>
+          <span>{card.label}</span>
+          <strong title={card.format === 'text' ? kpiValue(card) : undefined}>{kpiValue(card)}</strong>
+          {card.kpi_id === 'total_revenue'
+            ? <small>{periodLabel} · {scopeDetails}</small>
+            : card.kpi_id === 'revenue_growth'
+              ? <><small>{changeAmount > 0 ? '+' : ''}{formatMoney(overview.metrics.revenue_change_sek)} vs {formatDate(overview.previous_start_date)} – {formatDate(overview.previous_end_date)}</small>{card.value === null && <small>Percentage unavailable: no prior revenue</small>}</>
+              : card.kpi_id === 'top_product' && overview.top_products[0]
+                ? <small>{formatMoney(overview.top_products[0].revenue_sek)} · {formatNumber(overview.top_products[0].units_sold)} units</small>
+                : card.kpi_id === 'top_store' && overview.stores[0]
+                  ? <small>{formatMoney(overview.stores[0].revenue_sek)} · {formatNumber(overview.stores[0].units_sold)} units</small>
+                  : <small>{card.detail}</small>}
+        </article>)}
       </>}
     </section>
     <section className="analytics-shell surface" aria-label="Sales analytics">

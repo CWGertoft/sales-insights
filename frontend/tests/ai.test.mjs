@@ -103,3 +103,28 @@ test('sends signed context for a chart follow-up', async () => {
     globalThis.fetch = originalFetch
   }
 })
+
+test('accepts validated structured business insight cards', async () => {
+  const { parseQuestionResponse } = await import('../src/ai.ts')
+  const insight = {
+    title: 'Product performance needs review',
+    insight_type: 'product_opportunity',
+    supporting_metrics: [
+      { label: 'Revenue change', value: '-25000.00', unit: 'SEK', context: 'Example product' },
+    ],
+    observation: 'Recorded revenue declined by SEK 25000.00 in the selected comparison.',
+    business_impact: 'The change identifies a measurable product performance gap.',
+    possible_explanation: 'Hypothesis only: the available data cannot establish a cause.',
+    recommended_action: 'Review the product contribution breakdown against another period.',
+  }
+  const response = parseQuestionResponse({
+    status: 'answered', answer: 'Verified analysis', summary: null,
+    blocks: [{ type: 'text', content: 'Verified analysis' }, { type: 'insights', insights: [insight] }],
+  })
+  assert.deepEqual(response.blocks.map((block) => block.type), ['text', 'insights'])
+  assert.equal(response.blocks[1].insights[0].supporting_metrics[0].value, '-25000.00')
+  assert.throws(() => parseQuestionResponse({
+    ...response,
+    blocks: [{ type: 'insights', insights: [{ ...insight, supporting_metrics: [{ ...insight.supporting_metrics[0], value: 'invented' }] }] }],
+  }), /content block/)
+})

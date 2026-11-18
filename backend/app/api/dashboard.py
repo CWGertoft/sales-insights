@@ -1,17 +1,67 @@
 """Authenticated dashboard API. Query parameters never supply user identity."""
 
+import secrets
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app.core.security import AuthContext, get_auth_context
+from app.core.security import AuthContext, get_auth_context, require_local_origin
 from app.db.database import get_db
-from app.schemas.dashboard import DashboardFilters, DashboardOptions, DashboardOverview
+from app.schemas.dashboard import (
+    DashboardFilters,
+    DashboardOptions,
+    DashboardOverview,
+    KpiPreferencesResponse,
+    KpiPreferencesUpdate,
+)
 from app.services.dashboard import get_options, get_overview
+from app.services.kpis import get_preferences, reset_preferences, save_preferences
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
+
+
+def _require_csrf(request: Request, auth: AuthContext) -> None:
+    require_local_origin(request)
+    supplied_token = request.headers.get("x-csrf-token", "")
+    if not secrets.compare_digest(supplied_token, auth.session.csrf_token):
+        raise HTTPException(status_code=403, detail="Invalid CSRF token")
+
+
+@router.get("/kpi-preferences", response_model=KpiPreferencesResponse)
+def kpi_preferences(
+    response: Response,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> KpiPreferencesResponse:
+    response.headers["Cache-Control"] = "no-store"
+    return get_preferences(db, auth.user.user_id)
+
+
+@router.put("/kpi-preferences", response_model=KpiPreferencesResponse)
+def update_kpi_preferences(
+    body: KpiPreferencesUpdate,
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> KpiPreferencesResponse:
+    _require_csrf(request, auth)
+    response.headers["Cache-Control"] = "no-store"
+    return save_preferences(db, auth.user.user_id, body.kpi_ids)
+
+
+@router.delete("/kpi-preferences", response_model=KpiPreferencesResponse)
+def delete_kpi_preferences(
+    request: Request,
+    response: Response,
+    auth: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> KpiPreferencesResponse:
+    _require_csrf(request, auth)
+    response.headers["Cache-Control"] = "no-store"
+    return reset_preferences(db, auth.user.user_id)
 
 
 @router.get("/options", response_model=DashboardOptions)

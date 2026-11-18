@@ -24,6 +24,13 @@ export type DashboardFilters = {
   store_id: string
   region: string
 }
+export type KpiCard = {
+  kpi_id: string
+  label: string
+  format: 'currency' | 'percent' | 'number' | 'text'
+  value: string | number | null
+  detail: string
+}
 export type DashboardOverview = {
   start_date: string
   end_date: string
@@ -39,6 +46,7 @@ export type DashboardOverview = {
     active_stores: number
     transaction_count: number
   }
+  kpis: KpiCard[]
   trend: { period_start: string; revenue_sek: string }[]
   top_products: (ProductOption & { revenue_sek: string; units_sold: number })[]
   stores: (StoreOption & { revenue_sek: string; units_sold: number })[]
@@ -78,6 +86,10 @@ function parseOverview(value: unknown): DashboardOverview {
       !hasStrings(metrics, ['revenue_sek', 'previous_revenue_sek', 'revenue_change_sek']) ||
       !(metrics.revenue_change_percent === null || typeof metrics.revenue_change_percent === 'string') ||
       !['units_sold', 'active_stores', 'transaction_count'].every((field) => typeof metrics[field] === 'number') ||
+      !Array.isArray(value.kpis) || value.kpis.length !== 4 ||
+      !value.kpis.every((item) => hasStrings(item, ['kpi_id', 'label', 'format', 'detail']) &&
+        ['currency', 'percent', 'number', 'text'].includes(item.format) &&
+        (item.value === null || typeof item.value === 'string' || typeof item.value === 'number')) ||
       !Array.isArray(value.trend) || !value.trend.every((item) => hasStrings(item, ['period_start', 'revenue_sek'])) ||
       !Array.isArray(value.top_products) || !value.top_products.every((item) => hasStrings(item, ['product_id', 'product_name', 'brand_id', 'brand_name', 'revenue_sek']) && typeof item.units_sold === 'number') ||
       !Array.isArray(value.stores) || !value.stores.every((item) => hasStrings(item, ['store_id', 'store_name', 'city', 'region', 'revenue_sek']) && typeof item.units_sold === 'number') ||
