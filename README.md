@@ -1,4 +1,6 @@
-# Solvigo Sales Insights
+# Sales Insights
+
+Ett eget projekt för AI-baserad försäljningsanalys med dashboard, naturliga språkfrågor och behörigheter per varumärke. Projektet utvecklas vidare med nya idéer och funktioner.
 
 ## Kom igång
 
@@ -9,7 +11,7 @@ cp .env.example .env
 cp backend/.env.example backend/.env
 ```
 
-Standardvärdena räcker för lokal körning. Ange din egen `GEMINI_API_KEY` i `backend/.env` för att aktivera AI; nyckeln används bara av backend. Utan nyckel fungerar inloggning och dashboard, men AI-frågor visar ett konfigurationsfel. Modellinställningar finns i `backend/.env.example`.
+Standardvärdena räcker för en ny lokal installation. Har du redan en databasvolym ska `POSTGRES_DB`, `POSTGRES_USER` och `POSTGRES_PASSWORD` i `.env` matcha den befintliga databasen; ändrade standardvärden döper inte om en befintlig databas. Ange din egen `GEMINI_API_KEY` i `backend/.env` för att aktivera AI; nyckeln används bara av backend. Utan nyckel fungerar inloggning och dashboard, men AI-frågor visar ett konfigurationsfel. Modellinställningar finns i `backend/.env.example`.
 
 ```sh
 docker compose up -d --build --wait
@@ -83,7 +85,7 @@ Webbläsare → Frontend (React + Vite) → Backend (FastAPI) → PostgreSQL
 
 **Databaserade AI-svar:** backend beräknar siffrorna med parameteriserade, läsande frågor så att samma underlag ger samma beräkning. Strukturerade resultat ger tabeller, diagram och AI-förklaringar ett gemensamt faktaunderlag. Verifierade observationer skiljs från AI-tolkningar och hypoteser, så att en möjlig förklaring inte förväxlas med en belagd orsak.
 
-**Containerbaserad körning:** Docker Compose ger granskare samma tjänster och initieringssteg. Inställningarna är för lokal demo över HTTP; offentliga lösenord och avsaknad av inloggningsbegränsning gör lösningen olämplig för publik drift.
+**Containerbaserad körning:** Docker Compose ger en gemensam lokal miljö med samma tjänster och initieringssteg. Inställningarna är för lokal demo över HTTP; offentliga lösenord och avsaknad av inloggningsbegränsning gör lösningen olämplig för publik drift.
 
 ### AI-integration och felhantering
 
@@ -98,10 +100,10 @@ Om analysdata redan har beräknats men AI-tolkningen misslyckas används i stäl
 Testerna täcker autentisering, användarisolering, varumärkesåtkomst, beräkningar och AI-felhantering utan riktiga Gemini-anrop. Kör från projektets rot i den separata testmiljön med egen databas och egna portar:
 
 ```sh
-verify() { docker compose -p solvigo-verification -f compose.yaml -f docs/compose.verification.yaml "$@"; }
+verify() { docker compose -p sales-insights-verification -f compose.yaml -f docs/compose.verification.yaml "$@"; }
 verify up -d --build --wait
 verify exec -T backend sh -c 'alembic upgrade head && python -m scripts.import_data && python -m scripts.seed_demo_credentials && pip install -r requirements-dev.txt'
-verify exec -T -e APP_ORIGIN=http://localhost:5173 -e SOLVIGO_VERIFY_POSTGRES=1 backend python -m pytest -q
+verify exec -T -e APP_ORIGIN=http://localhost:5173 -e SALES_INSIGHTS_VERIFY_POSTGRES=1 backend python -m pytest -q
 verify exec -T frontend sh -c 'npm test && npm run lint && npm run build'
 verify down
 ```

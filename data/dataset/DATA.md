@@ -1,6 +1,6 @@
 # Dataset: försäljningsdata
 
-Detta dataset följer med utvecklarcaset. Det består av sex CSV-filer med rådata. Filerna beskriver vilken data som finns, inte hur den ska modelleras eller lagras. Det avgör du.
+Projektets syntetiska försäljningsdata består av sex CSV-filer. Här beskrivs filernas innehåll och kolumner.
 
 ## Filer
 
@@ -70,5 +70,5 @@ Vilka varumärken varje användare har tillgång till. En användare kan ha till
 ## Noteringar
 
 - Datan är syntetisk men representativ. Belopp är i SEK.
-- Filerna innehåller inga lösenord eller inloggningsuppgifter. Hur autentisering sätts upp för användarna är en del av uppgiften.
-- Du får transformera, normalisera och komplettera datan som du vill när du läser in den i din databas.
+- Filerna innehåller inga lösenord. Demolösenord initieras separat och lagras som Argon2id-hashar i databasen.
+- CSV-filerna importeras till PostgreSQL med projektets importskript.

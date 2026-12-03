@@ -25,7 +25,7 @@ from app.main import app
 from scripts.seed_demo_credentials import DEMO_PASSWORDS
 
 pytestmark = pytest.mark.skipif(
-    os.getenv("SOLVIGO_VERIFY_POSTGRES") != "1",
+    os.getenv("SALES_INSIGHTS_VERIFY_POSTGRES") != "1",
     reason="Requires the isolated verification PostgreSQL database",
 )
 DATA = Path(__file__).resolve().parents[2] / "data" / "dataset"
@@ -627,7 +627,7 @@ def test_authentication_csrf_expiration_and_safe_errors(client, gemini):
     ]:
         assert client.get(path, params=PERIOD).status_code == 401
     assert ask(client).status_code == 401
-    client.cookies.set("solvigo_session", "invalid", domain="127.0.0.1", path="/api")
+    client.cookies.set("sales_insights_session", "invalid", domain="127.0.0.1", path="/api")
     assert client.get("/api/auth/me").status_code == 401
     client.cookies.clear()
     login(client, "U01")
@@ -647,7 +647,7 @@ def test_authentication_csrf_expiration_and_safe_errors(client, gemini):
             text("UPDATE login_sessions SET expires_at_unix=0 WHERE token_hash=:hash"),
             {
                 "hash": hashlib.sha256(
-                    client.cookies.get("solvigo_session").encode()
+                    client.cookies.get("sales_insights_session").encode()
                 ).hexdigest()
             },
         )

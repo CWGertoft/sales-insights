@@ -9,7 +9,7 @@ from app.core.security import password_hasher
 from app.db.database import database_url
 from app.db.models import User, UserCredential
 
-# These are public case credentials, not real customer passwords or API secrets.
+# These are public demo credentials, not real customer passwords or API secrets.
 DEMO_PASSWORDS = {
     "U01": "Demo-U01-Fjall!2026",
     "U02": "Demo-U02-Polarglans!2026",

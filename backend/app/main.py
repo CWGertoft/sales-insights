@@ -8,7 +8,7 @@ from app.api.ai import router as ai_router
 from app.api.dashboard import router as dashboard_router
 from app.api.routes import router
 
-app = FastAPI(title="Solvigo Sales Insights")
+app = FastAPI(title="Sales Insights")
 
 
 @app.exception_handler(OperationalError)

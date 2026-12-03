@@ -1,9 +1,9 @@
-# Solvigo Sales Insights — Instructions for Coding Agents
+# Sales Insights — Instructions for Coding Agents
 
 ## Project objective
-Build a small, understandable AI-native sales insights application for a developer case. An authenticated supplier user must be able to ask natural-language questions and receive answers grounded in actual sales data, restricted to that user's permitted brands.
+Build a small, understandable AI-native sales insights application as an independent portfolio project. An authenticated supplier user must be able to ask natural-language questions and receive answers grounded in actual sales data, restricted to that user's permitted brands.
 
-This is a time-boxed MVP, not a production deployment. Optimize for a working, explainable core flow, clean code, security boundaries, and straightforward local setup.
+This project starts with a locally runnable MVP and can grow with new ideas. Optimize for a working, explainable core flow, clean code, security boundaries, and straightforward local setup.
 
 ## Required stack
 - Frontend: React + Vite + TypeScript.
@@ -34,14 +34,14 @@ Do not add alternative frameworks, databases, authentication providers, or infra
 - Handle errors deliberately; do not silently swallow exceptions or return misleading success states.
 - Avoid duplication, dead code, unexplained magic values, unnecessary design patterns, and premature abstractions.
 - Add comments for non-obvious reasoning or security decisions, not obvious syntax.
-- Use consistent formatting and lightweight tooling (e.g. Ruff for Python and ESLint for TypeScript); do not set up heavyweight CI/CD for the case.
+- Use consistent formatting and lightweight tooling (e.g. Ruff for Python and ESLint for TypeScript); do not set up heavyweight CI/CD for the MVP.
 - Write focused tests for behavior that matters, especially authorization and analytics in later milestones.
 
 ## Repository layout
 Aim for a simple structure; add folders only when there is real code to place in them:
 
 ```text
-solvigo-sales-insights/
+sales-insights/
 ├── AGENTS.md
 ├── README.md
 ├── .env.example
@@ -60,7 +60,7 @@ Suggested backend boundaries as features appear: `api/`, `core/`, `db/`, `schema
 ## Security and data access — non-negotiable
 - Never commit real secrets, API keys, `.env`, tokens, or real customer credentials.
 - Keep external LLM credentials exclusively on the backend and load them from environment variables when AI integration is added.
-- The case dataset contains five demo users but no passwords. In the auth milestone, use clearly labeled **demo-only** credentials, hash passwords with Argon2id, and never store plaintext passwords in PostgreSQL. Test passwords must never be reused in a real environment.
+- The demo dataset contains five demo users but no passwords. In the auth milestone, use clearly labeled **demo-only** credentials, hash passwords with Argon2id, and never store plaintext passwords in PostgreSQL. Test passwords must never be reused in a real environment.
 - Authentication and brand-level authorization are enforced **server-side for every protected request**, including all AI tool calls. Never trust a user ID or allowed brand list supplied by the browser or LLM.
 - The LLM must never be given unrestricted database credentials or the ability to execute arbitrary generated SQL. Provide narrowly scoped, parameterized, read-only analytics tools instead.
 - Use parameterized database access and validate inputs.

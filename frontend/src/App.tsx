@@ -371,7 +371,7 @@ function App() {
   if (checkingAuth) return <div className="startup" role="status">Checking your session…</div>
 
   if (!auth) return <main className="login-page">
-    <div className="wordmark">Solvigo<span>.</span></div>
+    <div className="wordmark">Sales Insights<span>.</span></div>
     <section className="login-card" aria-label="Sign in">
       <h1>Welcome back.</h1><p>Sign in to explore the sales behind your brands.</p>
       <form onSubmit={handleLogin} className="login-form">
@@ -390,7 +390,7 @@ function App() {
 
   return <div className="site-shell">
     <header className="site-header">
-      <div className="wordmark">Solvigo<span>.</span></div>
+      <div className="wordmark">Sales Insights<span>.</span></div>
       <div className="header-actions">
         <button className="history-trigger" type="button" disabled={chatSessions.length === 0 || asking} onClick={() => setHistoryOpen(true)}>History{chatSessions.length > 0 && <span>{chatSessions.length}</span>}</button>
         <details className="profile-menu" ref={profileMenu}>
@@ -422,7 +422,7 @@ function App() {
       <section className={`conversation-stage ${chatOpen ? 'conversation-stage--open' : ''}`} aria-label={chatOpen ? 'Sales conversation' : 'Ask about sales'}>
         {chatOpen && <svg className="conversation-outline" aria-hidden="true"><rect x="0" y="0" width="100%" height="100%" rx="28" /></svg>}
         {chatOpen ? <div className="chat-panel">
-          <div className="chat-heading"><div><p className="chat-kicker">SOLVIGO ASSISTANT</p><h1>Your sales conversation</h1></div><button className="new-chat" type="button" disabled={asking} onClick={() => { setActiveChatId(null); setQuestion(''); setKpiPrefill(null); changeChatView(false) }}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>New chat</button></div>
+          <div className="chat-heading"><div><p className="chat-kicker">SALES ASSISTANT</p><h1>Your sales conversation</h1></div><button className="new-chat" type="button" disabled={asking} onClick={() => { setActiveChatId(null); setQuestion(''); setKpiPrefill(null); changeChatView(false) }}><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M10 3v14M3 10h14" /></svg>New chat</button></div>
           <div className="chat-messages" role="log" aria-live="polite" ref={chatMessagesRef}>{activeChat?.messages.map((entry) => <div key={entry.id} className={`chat-message chat-message--${entry.role}`}>
             {entry.role === 'user' ? <p>{entry.text}</p> : entry.response ? <AssistantMessage response={entry.response} asking={asking}
               onFollowup={(suggestion, token) => void submitQuestion(suggestion, token)} /> : <p>{entry.text}</p>}

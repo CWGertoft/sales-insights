@@ -1,4 +1,4 @@
-"""Dashboard calculations and authorization against the original case dataset."""
+"""Dashboard calculations and authorization against the demo dataset."""
 
 import csv
 from collections import defaultdict

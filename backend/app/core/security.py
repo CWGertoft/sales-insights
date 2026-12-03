@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.db.models import Brand, LoginSession, User, UserBrandAccess, UserCredential
 
-COOKIE_NAME = "solvigo_session"
+COOKIE_NAME = "sales_insights_session"
 SESSION_LIFETIME_SECONDS = 8 * 60 * 60
 password_hasher = PasswordHasher(type=Type.ID)
 # Equalize password verification work when the submitted email is unknown.

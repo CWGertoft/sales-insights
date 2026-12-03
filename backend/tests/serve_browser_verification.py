@@ -1,6 +1,6 @@
 """Optional isolated UI verification with real SQL and deterministic Gemini replies.
 
-Not an application entry point. Requires SOLVIGO_VERIFY_POSTGRES=1 and binds only
+Not an application entry point. Requires SALES_INSIGHTS_VERIFY_POSTGRES=1 and binds only
 inside the disposable Compose network. Never use with the developer's database.
 """
 
@@ -56,7 +56,7 @@ def generate(*, contents, config, **kwargs):
 
 
 if __name__ == "__main__":
-    if os.getenv("SOLVIGO_VERIFY_POSTGRES") != "1":
+    if os.getenv("SALES_INSIGHTS_VERIFY_POSTGRES") != "1":
         raise SystemExit("This server requires the isolated verification environment")
     os.environ["GEMINI_API_KEY"] = "mock-not-a-real-key"
     with patch("app.ai.gemini.genai.Client") as client:

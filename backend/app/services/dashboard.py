@@ -24,7 +24,7 @@ from app.schemas.dashboard import (
 )
 from app.services.kpis import build_kpi_cards, get_preferences
 
-# Reporting coverage of the supplied, fixed case dataset (data/dataset/DATA.md).
+# Reporting coverage of the fixed demo dataset (data/dataset/DATA.md).
 # A brand without a transaction on the final day still has a complete Q2.
 DATASET_START_DATE = date(2025, 1, 1)
 DATASET_END_DATE = date(2026, 6, 30)
